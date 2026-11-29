@@ -15,13 +15,13 @@ This page is the measurement record: the filters, the test, the numbers after th
 - Autogain is the SDK's `LoudnessMatch` and Delta is its `Delta`. With every band flat Delta leaves -275 dB in minimum phase and -138 dB in the two FIR modes. With a +12 dB shelf and a +9 dB bell on noise, the output was 4.9 LU louder without Autogain and 0.05 LU quieter with it.
 - The plugin reports its tail: the time for the minimum-phase bands to ring down by 120 dB, or 1024 samples in the FIR modes.
 - The engine fills the analyser's buffers only while an editor is open.
-- One equaliser, percent of realtime at 48 kHz with 512-sample blocks, measured on 29 November 2026 (load average about 10, Autogain and Delta off):
+- One equaliser, percent of realtime at 48 kHz with 512-sample blocks, measured on 29 November 2026 (load average about 7, Autogain and Delta off):
 
 | DSP | idle | one band | full | 0.2.0 figure (idle, one band, full) |
 | --- | ---: | ---: | ---: | --- |
-| Minimum | 0.003 | 0.021 | 0.043 | 0.014, 0.080, 0.118 |
-| Linear | 0.181 | 0.181 | 0.181 | 0.170 |
-| Analog ZL | 0.167 | 0.167 | 0.167 | 0.171 |
+| Minimum | 0.004 | 0.022 | 0.045 | 0.014, 0.080, 0.118 |
+| Linear | 0.188 | 0.187 | 0.188 | 0.170 |
+| Analog ZL | 0.173 | 0.170 | 0.171 | 0.171 |
 
 - Minimum phase is six state-variable sections with 64-bit state. Both channels go through all six in one loop, as the two lanes of a vector, and each section is written so that the path from input to output is one multiply and one add. Six bands on a stereo frame take 8.0 ns, the same as the SDK's 32-bit four-lane biquad bank split three and three, and half the SDK bank with six sections in a row. A flat equaliser skips the loop.
 - Frequency, gain and Q glide to a new value with a time constant of 12 ms, in steps of 32 samples. A band that has arrived costs nothing extra. A new filter type takes effect at once.
