@@ -47,12 +47,12 @@ The user manual is `FreEQ-User-Manual.pdf`.
 - macOS: `auval`, the VST3 validator (47 of 47), pluginval at strictness 10 (VST3 and Audio Unit), clap-validator (no failure, no warning) and the AAX Validator (6 of 6).
 - REAPER on macOS, in VST3, CLAP, Audio Unit and LV2: loading, rendering, every parameter audible and shown in the editor, state after save and reopen, the editor opening and reopening.
 - A headless host run in VST3, Audio Unit and LV2: every parameter audible, state after save and reopen.
-- Windows and Linux: clap-validator, the LV2 validator on Linux, and a start of the standalone app, on the build machines.
+- Windows and Linux: clap-validator, the LV2 validator on Linux, and a start of the standalone app, on the build machines. On Windows the validator gave one warning in the release build run: its denormal timing test, which runs for 10 ms, measured 3.15 times. The two runs before it, on the same code, had no warning.
 - One benchmark case (32-sample blocks, minimum phase) was above its stored figure in one run of four on a busy machine.
 
 ## Builds
 
-The macOS binaries were built from commit `313dee6`. This tag adds documents only. The Windows and Linux files were built from this tag's commit by the repository's GitHub workflow.
+The macOS binaries were built from commit `313dee6`. The Windows and Linux files were built from commit `903b907` by the repository's GitHub workflow (run 46267784731). The commits after `313dee6` change documents only.
 
 ## License
 
