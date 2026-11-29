@@ -11,8 +11,9 @@ The same editor opens in every plugin format and in the standalone app. Its wind
 - **The graph** shows the analyser, a curve for each band in its colour, their sum in white, and a numbered node for each band.
 - **The band cards** under the graph each have five filter type keys and boxes for frequency, gain and Q.
 - **The right side** has the input and output meters, trim and the phase mode.
+- **The top** has the Autogain and Delta keys and the analyser keys.
 
-The standalone app plays its own test signal through the equaliser. It does not read an audio input.
+The standalone app plays its own test signal through the equaliser. It does not read an audio input. Start it with `--silent` to run the signal without sound.
 
 ## Controls
 
@@ -21,7 +22,7 @@ Bands 1 to 6 each have the same four controls.
 | Control | Range | What it does |
 |---|---|---|
 | Type | Peak, High Pass, Low Pass, Low Shelf, High Shelf | The filter shape |
-| Frequency | 20 Hz to 20000 Hz | Where the filter acts |
+| Freq | 20 Hz to 20000 Hz | Where the filter acts |
 | Gain | -18 dB to +18 dB | Boost or cut. Pass filters ignore it |
 | Q | 0.2 to 8 | Width or resonance |
 
@@ -29,6 +30,8 @@ Bands 1 to 6 each have the same four controls.
 |---|---|---|
 | Phase | Minimum, Linear, Analog ZL | Minimum |
 | Trim | -24 dB to +24 dB | 0 dB |
+| Autogain | Off, On | Off |
+| Delta | Off, On | Off |
 
 ## Defaults
 
@@ -57,6 +60,7 @@ Bands 1 to 6 each have the same four controls.
 | Reset a value | Option-double-click the box |
 | Choose a filter type | Click one of the five keys on the band's card |
 | Choose a phase mode | Click Minimum, Linear or Analog ZL |
+| Switch Autogain or Delta | Click its key at the top |
 | Use the keyboard | Tab moves between controls. The arrow keys change the focused one |
 | Open the host's menu for a parameter | Right-click its box or its node. Without a host menu, a box offers reset, copy, paste and type |
 
@@ -72,6 +76,23 @@ The analyser shows the input as a thin grey line and the output as a coloured fi
 | FREEZE | Keeps the current picture |
 | OFF | Draws nothing and runs no analysis |
 
+## Autogain
+
+Autogain keeps the output as loud as the input, so a boost does not sound better only because it is louder. It measures both with the loudness weighting of ITU-R BS.1770 over three seconds and turns the output up or down by the difference, by 24 dB at most. The key shows the amount in whole dB.
+
+- In a pause the gain holds. It does not climb while there is nothing to measure.
+- Trim comes after Autogain, so Trim still sets the final level.
+- A new setting takes a few seconds to settle.
+
+## Delta
+
+Delta plays only what the equaliser adds or removes: the output of the bands minus the input. With every band flat it is silent. Use it to hear what a band does, then turn it off.
+
+- While Delta is on, the key is amber and the graph says so. Delta is saved with the session, so look for the amber key if a session sounds thin.
+- In linear phase the input is delayed by the same 512 samples, so the two line up.
+- Delta is played without Autogain. Trim still applies.
+- Delta fades in and out over 20 milliseconds.
+
 ## Phase modes
 
 | Mode | Delay | Use |
@@ -82,7 +103,7 @@ The analyser shows the input as a thin grey line and the output as a coloured fi
 
 ## Meters
 
-Stereo input and output meters. The input meter reads before the first band, the output meter after trim. A bar jumps to a new peak and falls at 20 dB per second. The hold marker waits 1.5 seconds, then falls at the same rate. The number above each pair is the higher held peak. Click the meters to clear the held peaks.
+Stereo input and output meters. The input meter reads before the first band, the output meter after trim. A bar jumps to a new peak and falls at 20 dB per second. The hold marker waits 1.5 seconds, then falls at the same rate. The number above each pair is the highest peak since you last clicked the meters. It does not fall. Click the meters to clear both numbers and the hold markers.
 
 ## Installing
 

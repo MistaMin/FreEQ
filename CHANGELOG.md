@@ -4,7 +4,14 @@
 
 - **The editor now opens in every plugin format.** 0.2.0 showed it in the standalone app only.
 - New editor: a curve per band in its colour, the analyser's input and output, values beside the node you hold, type keys, and value boxes you can drag, wheel or type into. The window resizes.
+- **Autogain**: keeps the output as loud as the input (BS.1770 loudness, three seconds, up to 24 dB).
+- **Delta**: plays only what the equaliser adds or removes.
+- The number above the meters holds the highest peak until you click the meters.
 - The analyser has LIVE, FREEZE and OFF keys. A click on the graph no longer changes it.
+- The plugin reports how long its filters ring, so a host does not cut the tail.
+- Minimum phase no longer builds an impulse on every parameter change.
+- The AAX build has fixed IDs and a page table. A Pro Tools session saved with 0.2.0 will not find it.
+- The vendor shown by hosts is OpenGrid.
 - Ported to the current OpenPlugin SDK.
 - Windows x64 and Linux x86_64 builds.
 - macOS binaries are universal (Apple silicon and Intel).

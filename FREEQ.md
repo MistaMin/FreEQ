@@ -12,6 +12,8 @@ This page is the measurement record: the filters, the test, the numbers after th
 - The state is declared as parameters only. In REAPER 7.80 the VST3, CLAP, Audio Unit and LV2 builds restored every value after save and reopen.
 - LV2 lists all 26 parameters as control ports.
 - One frame of the editor, measured in process with the analyser and meters moving: 3.3 ms at 1x and 11.3 ms at 2x (980 by 640 points, 29 November 2026, load average 12). With the analyser off: 0.3 ms and 1.1 ms. An editor with no signal and no input repaints nothing.
+- Autogain is the SDK's `LoudnessMatch` and Delta is its `Delta`. With every band flat Delta leaves -275 dB in minimum phase and -138 dB in the two FIR modes. With a +12 dB shelf and a +9 dB bell on noise, the output was 4.9 LU louder without Autogain and 0.05 LU quieter with it.
+- The plugin reports its tail: the time for the minimum-phase bands to ring down by 120 dB, or 1024 samples in the FIR modes.
 - The engine fills the analyser's buffers only while an editor is open, so the CPU figures below still hold with the editor closed. They were not measured again for 0.2.1.
 
 ## FreEQ 0.2.0

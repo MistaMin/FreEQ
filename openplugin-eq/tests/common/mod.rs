@@ -20,8 +20,12 @@ pub struct Rig {
 
 impl Rig {
     pub fn new() -> Self {
+        Self::at(48000.0)
+    }
+
+    pub fn at(sample_rate: f32) -> Self {
         let mut plugin = EqPlugin::new();
-        plugin.prepare(48000.0, 512, 2);
+        plugin.prepare(sample_rate, 512, 2);
         let shared = plugin.shared();
         let plugin = Rc::new(RefCell::new(plugin));
         let gestures = Rc::new(RefCell::new(Vec::new()));
@@ -60,6 +64,31 @@ impl Rig {
             self.plugin.borrow_mut().process(&mut ChannelsMut::new(&mut io), 512);
         }
         self.editor.tick(1.0 / 30.0);
+    }
+
+    /// `blocks` blocks of 512 samples, made by `signal` from the sample's number, then one tick of `dt`.
+    pub fn feed_with(&mut self, blocks: usize, dt: f32, signal: impl Fn(usize) -> (f32, f32)) {
+        let mut io = vec![vec![0.0_f32; 512]; 2];
+        for _ in 0..blocks {
+            for i in 0..512 {
+                self.clock += 1;
+                (io[0][i], io[1][i]) = signal(self.clock);
+            }
+            self.plugin.borrow_mut().process(&mut ChannelsMut::new(&mut io), 512);
+        }
+        self.editor.tick(dt);
+    }
+
+    /// Every word the editor draws, one per line.
+    pub fn words(&mut self) -> String {
+        let mut words = String::new();
+        for cmd in &self.editor.scene().cmds {
+            if let openplugin::dri::goodlookindri::scene::Cmd::Text { text, .. } = cmd {
+                words.push_str(text);
+                words.push('\n');
+            }
+        }
+        words
     }
 
     pub fn click(&mut self, x: f32, y: f32) {

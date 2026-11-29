@@ -23,9 +23,10 @@ use openplugin::dri::goodlookindri::spectrum::{self, Analyser, SampleRing};
 use openplugin::dri::text as type_metrics;
 use openplugin::dri::{Area, Control, ControlSet, SceneCanvas};
 
-use crate::dsp::{band_curve, band_is_flat, Meter, MeterReading, LINEAR_LATENCY};
+use crate::dsp::{band_curve, band_is_flat, Meter, MeterReading, LINEAR_LATENCY, METER_FLOOR_DB};
 use crate::params::{
-    freq_index, gain_index, q_index, type_index, BANDS, BAND_COLOR, PARAMS, PARAM_COUNT, PHASE_INDEX, TRIM_INDEX,
+    freq_index, gain_index, q_index, type_index, AUTOGAIN_INDEX, BANDS, BAND_COLOR, DELTA_INDEX, PARAMS, PARAM_COUNT,
+    PHASE_INDEX, TRIM_INDEX,
     TYPE_CHOICES,
 };
 use crate::plugin::Shared;
@@ -73,7 +74,10 @@ const TRIM_BOX: Rect = Rect { x: 846.0, y: 474.0, w: 100.0, h: 28.0 };
 const PHASE_KEYS: Rect = Rect { x: 846.0, y: 524.0, w: 100.0, h: 66.0 };
 const ANALYSER_KEYS: Rect = Rect { x: 776.0, y: 17.0, w: 180.0, h: 26.0 };
 /// Everything in the header that changes.
-const HEADER: Rect = Rect { x: 770.0, y: 12.0, w: 192.0, h: 36.0 };
+const HEADER: Rect = Rect { x: 464.0, y: 12.0, w: 498.0, h: 36.0 };
+const AUTOGAIN_KEY: Rect = Rect { x: 470.0, y: 17.0, w: 126.0, h: 26.0 };
+const DELTA_KEY: Rect = Rect { x: 604.0, y: 17.0, w: 62.0, h: 26.0 };
+const AMBER: u32 = 0xFBBF24;
 const CARD_Y: f32 = 444.0;
 const CARD_W: f32 = 126.0;
 const CARD_H: f32 = 176.0;
@@ -108,6 +112,12 @@ fn control_rect(param: usize) -> Rect {
     if param == PHASE_INDEX {
         return PHASE_KEYS;
     }
+    if param == AUTOGAIN_INDEX {
+        return AUTOGAIN_KEY;
+    }
+    if param == DELTA_INDEX {
+        return DELTA_KEY;
+    }
     let card = card(param / 4);
     match param % 4 {
         0 => Rect { x: card.x + 8.0, y: card.y + 36.0, w: 110.0, h: 24.0 },
@@ -118,7 +128,13 @@ fn control_rect(param: usize) -> Rect {
 
 /// The panel a parameter's control is drawn in: the region to repaint when it changes.
 fn region_of(param: usize) -> Rect {
-    if param >= BANDS * 4 { OUTPUT } else { card(param / 4) }
+    if param == AUTOGAIN_INDEX || param == DELTA_INDEX {
+        HEADER
+    } else if param >= BANDS * 4 {
+        OUTPUT
+    } else {
+        card(param / 4)
+    }
 }
 
 fn analyser_key(index: usize) -> Rect {
@@ -244,6 +260,9 @@ struct Seen {
     post: Vec<u32>,
     pre: Vec<u32>,
     meters: [(u32, u32); 4],
+    held: [u32; 2],
+    /// The autogain readout: whole dB, and only while autogain is on.
+    auto: Option<i32>,
     keys_active: bool,
     rate: u32,
 }
@@ -267,6 +286,10 @@ pub struct FreEqEditor {
     post: Trace,
     pre: Trace,
     meters: [Meter; 4],
+    /// The highest level each pair has shown since the meters were last clicked, in dB.
+    held: [f32; 2],
+    /// The autogain the engine applies, in dB.
+    auto_db: f32,
     curves: Curves,
     drag: Option<NodeDrag>,
     hover_node: Option<usize>,
@@ -284,7 +307,11 @@ fn controls_for(host: EditorHost, place: &Place) -> ControlSet {
     for (param, info) in PARAMS.iter().enumerate() {
         let r = device(place, control_rect(param));
         let area = Area::rect(r.x, r.y, r.w, r.h);
-        set.add(if param == PHASE_INDEX {
+        set.add(if param == AUTOGAIN_INDEX {
+            Control::toggle(area, param, info).tooltip("Autogain: keeps the output as loud as the input")
+        } else if param == DELTA_INDEX {
+            Control::toggle(area, param, info).tooltip("Delta: play only what the equaliser adds or removes")
+        } else if param == PHASE_INDEX {
             Control::key_bank(area, param, info, true)
         } else if param < BANDS * 4 && param % 4 == 0 {
             Control::key_bank(area, param, info, false)
@@ -315,6 +342,8 @@ impl FreEqEditor {
             post: Trace::new(),
             pre: Trace::new(),
             meters: [Meter::new(); 4],
+            held: [METER_FLOOR_DB; 2],
+            auto_db: 0.0,
             curves: Curves::new(),
             drag: None,
             hover_node: None,
@@ -343,6 +372,11 @@ impl FreEqEditor {
     /// Input left and right, then output left and right.
     pub fn meters(&self) -> [MeterReading; 4] {
         self.meters.map(|meter| meter.reading())
+    }
+
+    /// The number above the input pair and the output pair: the highest level since the last click.
+    pub fn held_peaks(&self) -> [f32; 2] {
+        self.held
     }
 
     /// Repaint the whole frame every time, as an editor without damage rectangles would.
@@ -404,6 +438,8 @@ impl FreEqEditor {
             post: &self.post.columns,
             pre: &self.pre.columns,
             meters: self.meters(),
+            held: self.held,
+            auto: shown_autogain(&self.values, self.auto_db),
             hot: self.hot(),
             tagged: self.tagged(),
             hover_key: self.hover_key,
@@ -448,7 +484,8 @@ impl FreEqEditor {
         }
     }
 
-    /// A control the set moved has the new value before the host echoes it.
+    /// A control the set moved has the new value before the host echoes it. Called after every
+    /// input the set handles, so the picture and the nodes never work from an older value.
     fn sync_controls(&mut self) {
         for control in self.controls.iter() {
             self.values[control.param] = control.value();
@@ -477,6 +514,8 @@ impl FreEqEditor {
             post: if self.mode == SpectrumMode::Off { Vec::new() } else { self.post.picture() },
             pre: if self.mode == SpectrumMode::Off { Vec::new() } else { self.pre.picture() },
             meters: self.meters().map(|m| (m.level_db.to_bits(), m.hold_db.to_bits())),
+            held: self.held.map(f32::to_bits),
+            auto: shown_autogain(&self.values, self.auto_db),
             keys_active: self.keys_active,
             rate: self.sample_rate.to_bits(),
         };
@@ -486,7 +525,7 @@ impl FreEqEditor {
             (Some(new), Some(old)) => {
                 for param in (0..PARAM_COUNT).filter(|&param| new[param] != old[param]) {
                     add(&mut self.damage, region_of(param));
-                    plot |= param != TRIM_INDEX;
+                    plot |= param != TRIM_INDEX && param != AUTOGAIN_INDEX;
                 }
             }
             _ => self.damage.add_all(),
@@ -500,10 +539,10 @@ impl FreEqEditor {
         if plot {
             add(&mut self.damage, PLOT);
         }
-        if now.mode != was.mode || now.hover_key != was.hover_key {
+        if now.mode != was.mode || now.hover_key != was.hover_key || now.auto != was.auto {
             add(&mut self.damage, HEADER);
         }
-        if now.meters != was.meters {
+        if now.meters != was.meters || now.held != was.held {
             add(&mut self.damage, METERS);
         }
         if now.keys_active != was.keys_active {
@@ -584,7 +623,9 @@ impl Editor for FreEqEditor {
         self.sample_rate = shared.sample_rate();
         for (index, meter) in self.meters.iter_mut().enumerate() {
             meter.push(shared.take_peak(index), dt);
+            self.held[index / 2] = self.held[index / 2].max(meter.reading().level_db);
         }
+        self.auto_db = shared.autogain_db();
         if self.mode == SpectrumMode::Live {
             self.post.update(&shared.post, dt, self.sample_rate);
             self.pre.update(&shared.pre, dt, self.sample_rate);
@@ -625,6 +666,8 @@ impl Editor for FreEqEditor {
             post: &self.post.columns,
             pre: &self.pre.columns,
             meters: self.meters.map(|meter| meter.reading()),
+            held: self.held,
+            auto: self.seen.auto,
             hot: self.seen.hot,
             tagged: self.seen.tagged,
             hover_key: self.hover_key,
@@ -685,9 +728,11 @@ impl Editor for FreEqEditor {
         if contains(METERS, px, py) {
             // A click clears the held peaks.
             self.meters = [Meter::new(); 4];
+            self.held = [METER_FLOOR_DB; 2];
             return;
         }
         self.controls.mouse_down(x, y, clicks);
+        self.sync_controls();
     }
 
     fn mouse_move(&mut self, x: f32, y: f32) {
@@ -699,6 +744,7 @@ impl Editor for FreEqEditor {
                 self.controls.mouse_exit();
             } else {
                 self.controls.mouse_move(x, y);
+                self.sync_controls();
             }
             return;
         };
@@ -726,6 +772,7 @@ impl Editor for FreEqEditor {
             self.release_node();
         } else {
             self.controls.mouse_up(x, y);
+            self.sync_controls();
         }
         self.mouse_move(x, y);
     }
@@ -748,6 +795,7 @@ impl Editor for FreEqEditor {
             return;
         }
         self.controls.wheel(x, y, dy);
+        self.sync_controls();
     }
 
     fn right_mouse_down(&mut self, x: f32, y: f32) -> bool {
@@ -765,7 +813,9 @@ impl Editor for FreEqEditor {
     }
 
     fn param_menu_action(&mut self, param: u32, action: ParamMenuAction) -> Option<String> {
-        self.controls.param_menu_action(param, action)
+        let text = self.controls.param_menu_action(param, action);
+        self.sync_controls();
+        text
     }
 
     fn take_text_edit(&mut self) -> Option<TextEdit> {
@@ -773,7 +823,9 @@ impl Editor for FreEqEditor {
     }
 
     fn text_edit_commit(&mut self, text: &str) -> bool {
-        self.controls.text_edit_commit(text)
+        let accepted = self.controls.text_edit_commit(text);
+        self.sync_controls();
+        accepted
     }
 
     fn text_edit_cancel(&mut self) {
@@ -797,7 +849,9 @@ impl Editor for FreEqEditor {
     }
 
     fn key_down(&mut self, key: Key, modifiers: Modifiers) -> bool {
-        self.controls.key_down(key, modifiers)
+        let used = self.controls.key_down(key, modifiers);
+        self.sync_controls();
+        used
     }
 
     fn key_up(&mut self, key: Key, modifiers: Modifiers) -> bool {
@@ -816,7 +870,9 @@ impl Editor for FreEqEditor {
     }
 
     fn accessibility_action(&mut self, node: usize, action: AccessAction) -> bool {
-        self.controls.accessibility_action(node, action)
+        let done = self.controls.accessibility_action(node, action);
+        self.sync_controls();
+        done
     }
 
     fn accessibility_range(&self, node: usize) -> Option<AccessRange> {
@@ -824,7 +880,9 @@ impl Editor for FreEqEditor {
     }
 
     fn accessibility_set_value(&mut self, node: usize, value: f64) -> bool {
-        self.controls.accessibility_set_value(node, value)
+        let done = self.controls.accessibility_set_value(node, value);
+        self.sync_controls();
+        done
     }
 
     fn accessibility_focus(&mut self, node: usize) -> bool {
@@ -845,6 +903,8 @@ struct View<'a> {
     post: &'a [f32],
     pre: &'a [f32],
     meters: [MeterReading; 4],
+    held: [f32; 2],
+    auto: Option<i32>,
     hot: Option<usize>,
     tagged: Option<usize>,
     hover_key: Option<usize>,
@@ -999,9 +1059,8 @@ fn curve(scene: &mut Scene, place: &Place, points: &[(f32, f32)], color: Color, 
 /// in one flat colour. A polygon this size would be tested against every pixel of the graph.
 /// Eight columns share one rectangle up to the part they have in common, and each adds only
 /// its own end. Every edge sits on a whole device pixel, so neighbours leave no seam.
-fn area(scene: &mut Scene, view: &View, ys: &[f32; STEPS + 1], base: f32, color: impl Fn(f32) -> Color) {
+fn area(scene: &mut Scene, place: &Place, scale: f32, ys: &[f32; STEPS + 1], base: f32, color: impl Fn(f32) -> Color) {
     const GROUP: usize = 8;
-    let (place, scale) = (&view.place, view.scale);
     let snap = |v: f32| (v * scale).round() / scale;
     let step = scale.round().max(1.0) / scale;
     let left = snap(dx(place, GRAPH.x));
@@ -1239,8 +1298,40 @@ fn paint_moving(scene: &mut Scene, view: &View, touched: &dyn Fn(Rect) -> bool) 
     }
 }
 
+/// The whole dB the autogain key shows, or nothing while autogain is off.
+fn shown_autogain(values: &[f32; PARAM_COUNT], db: f32) -> Option<i32> {
+    (values[AUTOGAIN_INDEX] > 0.5).then(|| db.round() as i32)
+}
+
+/// A key that is on or off.
+fn draw_toggle(scene: &mut Scene, view: &View, param: usize, label: &str, lit: u32) {
+    let place = &view.place;
+    let key = control_rect(param);
+    let control = view.controls.for_param(param);
+    let hover = control.is_some_and(|c| c.hover());
+    if view.values[param] > 0.5 {
+        round(scene, place, key, 9.0, rgb(lit), rgb(lit).darker(0.12));
+        text(scene, place, label, key.cx(), key.cy(), 10.0, rgb(DARK_INK), true);
+    } else {
+        round(scene, place, key, 9.0, rgb(WELL), rgb(WELL));
+        outline(scene, place, key, 9.0, rgb(if hover { WELL_HOVER } else { WELL_EDGE }), 1.0);
+        text(scene, place, label, key.cx(), key.cy(), 10.0, rgb(if hover { INK } else { MUTED }), true);
+    }
+    if view.keys_active && control.is_some_and(|c| c.focused()) {
+        focus_ring(scene, place, key, 9.0);
+    }
+}
+
 fn draw_analyser_keys(scene: &mut Scene, view: &View) {
     let place = &view.place;
+    // A changing readout is in whole dB, and -0 reads 0.
+    let autogain = match view.auto {
+        Some(0) => "AUTOGAIN  0 dB".to_string(),
+        Some(db) => format!("AUTOGAIN  {db:+} dB"),
+        None => "AUTOGAIN".to_string(),
+    };
+    draw_toggle(scene, view, AUTOGAIN_INDEX, &autogain, ACCENT);
+    draw_toggle(scene, view, DELTA_INDEX, "DELTA", AMBER);
     for (index, (mode, label)) in MODES.into_iter().enumerate() {
         let key = analyser_key(index);
         let inner = Rect { x: key.x + 3.0, y: key.y + 3.0, w: key.w - 6.0, h: key.h - 6.0 };
@@ -1276,7 +1367,7 @@ fn draw_plot(scene: &mut Scene, view: &View) {
             rgb(SPECTRUM_RANGE[index]).mix(rgb(SPECTRUM_RANGE[index + 1]), at - index as f32)
         };
         let post = trace(view.post);
-        area(scene, view, &post, GRAPH.bottom(), |t| ramp(t).with_alpha(0.22));
+        area(scene, place, view.scale, &post, GRAPH.bottom(), |t| ramp(t).with_alpha(0.22));
         let pre: Vec<(f32, f32)> = xs.iter().copied().zip(trace(view.pre)).collect();
         curve(scene, place, &pre, rgb(FAINT).mix(ground, 0.25), 1.0);
         // The output line takes its colour piece by piece along the range.
@@ -1298,7 +1389,7 @@ fn draw_plot(scene: &mut Scene, view: &View) {
         let hot = view.hot == Some(band);
         let color = band_color(band);
         let ys: [f32; STEPS + 1] = std::array::from_fn(|step| gain_y(view.curves.band[band][step]));
-        area(scene, view, &ys, zero, |_| color.with_alpha(if hot { 0.26 } else { 0.11 }));
+        area(scene, place, view.scale, &ys, zero, |_| color.with_alpha(if hot { 0.26 } else { 0.11 }));
         // The line is drawn only where the band does something: along 0 dB it would hide the grid.
         let acts = |step: usize| view.curves.band[band][step].abs() >= 0.1;
         let (ink, width) = (color.mix(ground, if hot { 0.0 } else { 0.45 }), if hot { 1.6 } else { 1.2 });
@@ -1334,6 +1425,13 @@ fn draw_plot(scene: &mut Scene, view: &View) {
     if let Some(band) = view.tagged {
         draw_tag(scene, view, band);
     }
+    if view.values[DELTA_INDEX] > 0.5 {
+        // Delta changes what is heard, so the plot says so for as long as it is on.
+        let label = "DELTA  \u{b7}  you hear only what the equaliser changes";
+        let plate = Rect { x: GRAPH.x + 8.0, y: GRAPH.y + 8.0, w: type_metrics::width(label, 10.5) + 20.0, h: 22.0 };
+        round(scene, place, plate, 7.0, rgb(AMBER), rgb(AMBER));
+        text(scene, place, label, plate.cx(), plate.cy(), 10.5, rgb(DARK_INK), true);
+    }
     scene.pop_clip();
 }
 
@@ -1363,7 +1461,8 @@ fn draw_meters(scene: &mut Scene, view: &View) {
     let place = &view.place;
     for (pair, cx) in meter_centres().into_iter().enumerate() {
         let readings = [view.meters[pair * 2], view.meters[pair * 2 + 1]];
-        let held = readings[0].hold_db.max(readings[1].hold_db);
+        // The number is the highest peak since the meters were clicked. It does not fall.
+        let held = view.held[pair];
         let (label, color) = if held <= METER_BOTTOM_DB {
             ("-\u{221e}".to_string(), rgb(FAINT))
         } else if held > 0.0 {
@@ -1525,4 +1624,59 @@ fn stroke_shape(scene: &mut Scene, place: &Place, kind: usize, sign: f32, cx: f3
         })
         .collect();
     scene.stroke_poly(points, color, ds(place, width), false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openplugin::dri::SceneCanvas;
+
+    fn pixels(scale: f32, paint: impl FnOnce(&mut Scene, &Place)) -> Vec<u32> {
+        let mut canvas = SceneCanvas::new(DESIGN_W, DESIGN_H);
+        canvas.set_background(PLOT_GROUND);
+        let place = place_of(DESIGN_W, DESIGN_H);
+        let frame = canvas.frame(scale, |list| {
+            let mut scene = Scene::new();
+            paint(&mut scene, &place);
+            list.append(scene);
+        });
+        frame.pixels.to_vec()
+    }
+
+    /// The column fill has to look like the polygon it replaces, and leave no seam between columns.
+    #[test]
+    fn column_fill_matches_the_polygon() {
+        let color = rgb(ACCENT).with_alpha(0.5);
+        let base = gain_y(0.0);
+        // A curve on both sides of the base line, with a steep part.
+        let ys: [f32; STEPS + 1] = std::array::from_fn(|step| {
+            let t = step as f32 / STEPS as f32;
+            base - 110.0 * (t * 9.0).sin() * (1.0 - t) - 30.0 * (t * 40.0).sin() * t
+        });
+        for scale in [1.0f32, 2.0] {
+            let columns = pixels(scale, |scene, place| area(scene, place, scale, &ys, base, |_| color));
+            let polygon = pixels(scale, |scene, place| {
+                let mut points: Vec<Point> = (0..=STEPS).map(|step| point(place, GRAPH.x + GRAPH.w * step as f32 / STEPS as f32, ys[step])).collect();
+                points.push(point(place, GRAPH.right(), base));
+                points.push(point(place, GRAPH.x, base));
+                scene.fill_poly(points, color, color);
+            });
+            let channels = |pixel: u32| [(pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255].map(|c| c as f64);
+            let total: f64 = columns.iter().zip(&polygon).map(|(a, b)| channels(*a).iter().zip(channels(*b)).map(|(x, y)| (x - y).abs()).sum::<f64>()).sum();
+            let mean = total / (columns.len() * 3) as f64;
+            assert!(mean < 0.5, "scale {scale}: the column fill differs from the polygon by {mean:.3} per channel");
+        }
+
+        // A flat band: every pixel of a row inside it is the same, so no column shows.
+        for scale in [1.0f32, 1.5, 2.0] {
+            let flat = [base - 60.0; STEPS + 1];
+            let frame = pixels(scale, |scene, place| area(scene, place, scale, &flat, base, |_| color));
+            let width = (DESIGN_W * scale).round() as usize;
+            let row = ((base - 30.0) * scale) as usize;
+            let (from, to) = (((GRAPH.x + 4.0) * scale) as usize, ((GRAPH.right() - 4.0) * scale) as usize);
+            let line = &frame[row * width + from..row * width + to];
+            assert!(line.iter().all(|pixel| *pixel == line[0]), "scale {scale}: a seam shows in a flat band");
+            assert_ne!(line[0] & 0xffffff, PLOT_GROUND, "the band is filled");
+        }
+    }
 }

@@ -14,6 +14,9 @@ cpal = "0.15"
 openplugin = { path = "../../../Dependencies/OpenPluginSDK/crates/openplugin" }
 openplugin-targets = { path = "../../../Dependencies/OpenPluginSDK/crates/openplugin-targets" }
 
+[dev-dependencies]
+openplugin = { path = "../../../Dependencies/OpenPluginSDK/crates/openplugin", features = ["testing"] }
+
 [[bin]]
 name = "openplugin-eq"
 path = "src/bin/window.rs"

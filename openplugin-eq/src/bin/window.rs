@@ -5,6 +5,7 @@
 //! The audio callback renders the signal through the equaliser. The editor is the one the
 //! plugin formats show, and its gestures set the engine's parameters.
 //!
+//! `openplugin-eq --silent` runs the signal without playing it.
 //! `openplugin-eq --smoke` opens the window, draws for a moment and exits 0 when the frame is
 //! not blank. `openplugin-eq --render FILE [WIDTH HEIGHT SCALE]` writes one frame as a PPM
 //! picture without opening a window.
@@ -156,9 +157,11 @@ fn main() {
     }
     let smoke = args.iter().any(|arg| arg == "--smoke");
     let engine = Arc::new(Mutex::new(Engine::new(48000.0)));
-    let stream = open_output(engine.clone());
+    // `--silent` runs the signal for the meters and the analyser without playing it.
+    let silent = args.iter().any(|arg| arg == "--silent");
+    let stream = if silent { None } else { open_output(engine.clone()) };
     let live = stream.is_some();
-    if !live {
+    if !live && !silent {
         eprintln!("no 48 kHz output; the signal runs without sound");
     }
     let editor = editor_for(&engine);

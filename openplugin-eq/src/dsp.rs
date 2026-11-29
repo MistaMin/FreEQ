@@ -4,14 +4,16 @@
 //! path. Linear phase is a symmetric FIR of that magnitude. Analog ZL designs
 //! the same sections at 16× and renders a causal kernel with no latency.
 
-use openplugin::dsp::{Biquad, BlockConvolver, FilterType};
+use openplugin::dsp::{Biquad, BlockConvolver, Delta, FilterType, LoudnessMatch};
 
 use crate::params::{
-    freq_index, gain_index, q_index, type_index, BANDS, PARAM_COUNT, PHASE_INDEX, TRIM_INDEX,
+    freq_index, gain_index, q_index, type_index, AUTOGAIN_INDEX, BANDS, DELTA_INDEX, PARAM_COUNT, PHASE_INDEX, TRIM_INDEX,
 };
 
 const MAX_CHANNELS: usize = 8;
 const FIR_LEN: usize = 1024;
+/// The engine works through a block in pieces of at most this many samples.
+const CHUNK: usize = 1024;
 pub const SPECTRUM_BINS: usize = 64;
 
 /// Bottom of the level meters, in dBFS.
@@ -92,7 +94,6 @@ impl Channel {
     }
 }
 
-#[derive(Debug, Clone)]
 pub struct EqDsp {
     sample_rate: f32,
     values: [f32; PARAM_COUNT],
@@ -107,6 +108,20 @@ pub struct EqDsp {
     /// Largest absolute sample of the last block, per channel: input, then output.
     block_peaks: [f32; 4],
     channels: Vec<Channel>,
+    /// Delta listening: the bands' output minus the input, the input delayed by the latency.
+    delta: Delta,
+    /// Autogain: the gain that keeps the bands' output as loud as the input.
+    loudness: LoudnessMatch,
+    autogain: bool,
+    /// The autogain being applied, in dB. Zero while Delta plays.
+    auto_db: f32,
+    /// Trim times autogain at the end of the last piece, so the next one ramps from it.
+    gain_now: f32,
+    tail: usize,
+    /// The input of the piece being worked on, per channel.
+    dry: Vec<Vec<f32>>,
+    /// A copy of the bands' output for the loudness measurement, left and right.
+    wet: [Vec<f32>; 2],
 }
 
 impl EqDsp {
@@ -123,6 +138,14 @@ impl EqDsp {
             output_meter: [Meter::new(); 2],
             block_peaks: [0.0; 4],
             channels: Vec::new(),
+            delta: Delta::prepare(1, LINEAR_LATENCY, 48000.0, DELTA_GLIDE_MS),
+            loudness: LoudnessMatch::new(48000.0),
+            autogain: false,
+            auto_db: 0.0,
+            gain_now: 1.0,
+            tail: 0,
+            dry: Vec::new(),
+            wet: [Vec::new(), Vec::new()],
         };
         dsp.apply_coeffs();
         dsp
@@ -133,7 +156,19 @@ impl EqDsp {
         let n = channels.clamp(1, MAX_CHANNELS);
         self.channels.clear();
         self.channels.resize(n, Channel::new());
+        if self.convolver.channels() != n {
+            self.convolver = BlockConvolver::new(n);
+        }
+        // A fresh convolver has no impulse yet, so the next design has to give it one.
+        self.phase_mode = 0;
+        self.delta = Delta::prepare(n, LINEAR_LATENCY, self.sample_rate, DELTA_GLIDE_MS);
+        self.loudness = LoudnessMatch::new(self.sample_rate);
+        self.dry = vec![vec![0.0; CHUNK]; n];
+        self.wet = [vec![0.0; CHUNK], vec![0.0; CHUNK]];
+        self.autogain = false;
         self.apply_coeffs();
+        self.delta.snap();
+        self.gain_now = self.trim_lin;
     }
 
     pub fn reset(&mut self) {
@@ -141,6 +176,11 @@ impl EqDsp {
             channel.reset();
         }
         self.convolver.reset();
+        self.delta.reset();
+        self.delta.snap();
+        self.loudness.reset();
+        self.auto_db = 0.0;
+        self.gain_now = self.trim_lin;
         self.input_meter = [Meter::new(); 2];
         self.output_meter = [Meter::new(); 2];
     }
@@ -177,6 +217,11 @@ impl EqDsp {
         self.block_peaks
     }
 
+    /// The autogain being applied, in dB.
+    pub fn autogain_db(&self) -> f32 {
+        self.auto_db
+    }
+
     pub fn set_params(&mut self, values: &[f32; PARAM_COUNT]) {
         self.values = *values;
         self.apply_coeffs();
@@ -196,41 +241,95 @@ impl EqDsp {
         20.0 * mag.log10() + self.values[TRIM_INDEX]
     }
 
-    pub fn process_sample(&mut self, channel: usize, x: f32) -> f32 {
-        let mut sample = [x];
-        self.process_channel(channel, &mut sample);
-        sample[0]
+    /// In-place block: the bands, then Delta, then autogain and trim. Channels beyond the
+    /// prepared count are left as they are. Minimum phase skips a peak whose gain is 0 dB.
+    pub fn process_block(&mut self, io: &mut [&mut [f32]], frames: usize) {
+        let channels = io.len().min(self.channels.len()).min(self.dry.len());
+        let frames = io.iter().take(channels).map(|channel| channel.len()).fold(frames, usize::min);
+        self.block_peaks = [0.0; 4];
+        let mut offset = 0;
+        while offset < frames {
+            let count = (frames - offset).min(CHUNK);
+            self.process_piece(io, channels, offset, count);
+            offset += count;
+        }
     }
 
-    /// In-place block. FIR modes use one 2048-point overlap-save per chunk of at most 1024 samples.
-    /// Minimum phase skips a peak whose gain is 0 dB. Both meters update once per block.
-    pub fn process_channel(&mut self, channel: usize, samples: &mut [f32]) {
-        if self.channels.get(channel).is_none() || samples.is_empty() {
-            return;
+    fn process_piece(&mut self, io: &mut [&mut [f32]], channels: usize, offset: usize, count: usize) {
+        let seconds = count as f32 / self.sample_rate;
+        let delta_busy = self.delta.is_enabled() || self.delta.amount() > 0.0;
+        // The delayed input has to stay current while it is delayed at all.
+        let lined = delta_busy || self.latency() > 0;
+        // Autogain keeps running while it glides back to unity after it is switched off.
+        let matching = self.autogain || self.loudness.gain_db() != 0.0;
+        for (channel, samples) in io.iter_mut().take(channels).enumerate() {
+            let samples = &mut samples[offset..offset + count];
+            if channel < 2 {
+                let peak = block_peak(samples);
+                self.block_peaks[channel] = self.block_peaks[channel].max(peak);
+                self.input_meter[channel].push(peak, seconds);
+            }
+            if lined || matching {
+                self.dry[channel][..count].copy_from_slice(samples);
+            }
+            if self.phase_mode == 0 {
+                self.process_minimum(channel, samples);
+            } else {
+                self.convolver.process(channel, samples);
+            }
         }
-        let seconds = samples.len() as f32 / self.sample_rate;
-        if channel < 2 {
-            let peak = block_peak(samples);
-            self.block_peaks[channel] = peak;
-            self.input_meter[channel].push(peak, seconds);
+        let dry: [&[f32]; MAX_CHANNELS] =
+            std::array::from_fn(|channel| self.dry.get(channel).map_or(&[][..], |samples| &samples[..count]));
+        if matching {
+            // The measurement works on a copy: its gain is applied below, with trim, so that it
+            // can fade out while Delta fades in.
+            let measured = channels.min(2);
+            let [left, right] = &mut self.wet;
+            let mut wet: [&mut [f32]; 2] = [&mut left[..count], &mut right[..count]];
+            for (copy, samples) in wet.iter_mut().zip(io.iter().take(measured)) {
+                copy.copy_from_slice(&samples[offset..offset + count]);
+            }
+            self.loudness.process(&dry[..measured], &mut wet[..measured]);
         }
-        if self.phase_mode == 0 {
-            self.process_minimum(channel, samples);
-        } else {
-            self.process_fir(channel, samples);
+        if lined {
+            let mut rest = io.iter_mut().take(channels);
+            let mut out: [&mut [f32]; MAX_CHANNELS] =
+                std::array::from_fn(|_| rest.next().map_or(&mut [][..], |samples| &mut samples[offset..offset + count]));
+            self.delta.process(&dry[..channels], &mut out[..channels]);
         }
+        // Delta plays the difference without autogain. Trim applies to both.
+        self.auto_db = self.loudness.gain_db() * (1.0 - self.delta.amount());
+        let target = self.trim_lin * 10.0_f32.powf(self.auto_db / 20.0);
+        let (from, step) = (self.gain_now, (target - self.gain_now) / count as f32);
+        for (channel, samples) in io.iter_mut().take(channels).enumerate() {
+            let samples = &mut samples[offset..offset + count];
+            let mut peak = 0.0f32;
+            if step == 0.0 {
+                for sample in samples.iter_mut() {
+                    *sample *= from;
+                    peak = peak.max(sample.abs());
+                }
+            } else {
+                for (index, sample) in samples.iter_mut().enumerate() {
+                    *sample *= from + step * (index + 1) as f32;
+                    peak = peak.max(sample.abs());
+                }
+            }
+            self.push_output(channel, peak, count);
+        }
+        self.gain_now = target;
     }
 
     fn process_minimum(&mut self, channel: usize, samples: &mut [f32]) {
-        let trim = self.trim_lin;
         let mut active = [true; BANDS];
-        for band in 0..BANDS {
+        for (band, on) in active.iter_mut().enumerate() {
             let kind = filter_kind(self.values[type_index(band)]);
-            let gain = self.values[gain_index(band)];
-            active[band] = !(matches!(kind, FilterType::Peaking) && gain.abs() < 1.0e-3);
+            *on = !(matches!(kind, FilterType::Peaking) && self.values[gain_index(band)].abs() < 1.0e-3);
         }
-        let state = &mut self.channels[channel];
-        let mut peak = 0.0f32;
+        let Some(state) = self.channels.get_mut(channel) else { return };
+        if !active.contains(&true) {
+            return;
+        }
         for sample in samples.iter_mut() {
             let mut y = *sample;
             for (band, on) in state.bands.iter_mut().zip(active) {
@@ -238,56 +337,76 @@ impl EqDsp {
                     y = band.process_sample(y);
                 }
             }
-            y *= trim;
-            peak = peak.max(y.abs());
             *sample = y;
         }
-        self.push_output(channel, peak, samples.len());
-    }
-
-    fn process_fir(&mut self, channel: usize, samples: &mut [f32]) {
-        self.convolver.process(channel, samples);
-        let trim = self.trim_lin;
-        let mut peak = 0.0f32;
-        for sample in samples.iter_mut() {
-            *sample *= trim;
-            peak = peak.max(sample.abs());
-        }
-        self.push_output(channel, peak, samples.len());
     }
 
     fn push_output(&mut self, channel: usize, peak: f32, frames: usize) {
         if channel < 2 {
-            self.block_peaks[2 + channel] = peak;
+            self.block_peaks[2 + channel] = self.block_peaks[2 + channel].max(peak);
             self.output_meter[channel].push(peak, frames as f32 / self.sample_rate);
         }
     }
 
-    fn prepare_kernel(&mut self) {
-        let channels = self.channels.len().max(1);
-        if self.convolver.channels() != channels {
-            self.convolver = BlockConvolver::new(channels);
-        }
-        self.convolver.set_kernel(&self.fir);
+    /// How long the output rings after the input stops, in samples.
+    pub fn tail(&self) -> usize {
+        self.tail
     }
 
     fn apply_coeffs(&mut self) {
         let sr = self.sample_rate;
+        let was_fir = self.phase_mode != 0;
         self.phase_mode = (self.values[PHASE_INDEX].round() as i32).clamp(0, 2) as u8;
         self.trim_lin = 10.0_f32.powf(self.values[TRIM_INDEX] / 20.0);
+        let autogain = self.values[AUTOGAIN_INDEX] > 0.5;
+        if autogain && !self.autogain {
+            // Switched on: start from unity and measure afresh.
+            self.loudness.reset();
+        }
+        self.autogain = autogain;
+        self.loudness.set_enabled(autogain);
+        self.delta.set_enabled(self.values[DELTA_INDEX] > 0.5);
+        self.delta.set_latency(if self.phase_mode == 1 { LINEAR_LATENCY } else { 0 });
         for channel in &mut self.channels {
             configure_channel(channel, &self.values, sr);
         }
+        // Minimum phase plays the biquads and never touches the convolver, so it builds no impulse.
+        self.tail = match self.phase_mode {
+            0 => ring_samples(&self.values, sr),
+            _ => FIR_LEN,
+        };
+        if self.phase_mode == 0 {
+            return;
+        }
         let mut prototype = Channel::new();
         configure_channel(&mut prototype, &self.values, sr);
-        self.fir = match self.phase_mode {
-            1 => design_linear(&prototype),
-            2 => design_analog_zl(&self.values, sr),
-            _ => identity_fir(),
-        };
-        self.prepare_kernel();
+        self.fir = if self.phase_mode == 1 { design_linear(&prototype) } else { design_analog_zl(&self.values, sr) };
+        if !was_fir {
+            // The convolver's history is from the last time a FIR mode played.
+            self.convolver.reset();
+        }
+        // shortcut: `set_kernel` makes one allocation, so a parameter change in a FIR mode allocates on
+        // the audio thread. Remove this note when the SDK's convolver reuses its buffer.
+        self.convolver.set_kernel(&self.fir);
     }
 }
+
+/// Samples until the minimum-phase bands have rung down by 120 dB. A section's ring decays as
+/// `exp(-pi f t / Q)`. A boost of `A` sharpens a peak's poles by `A`, and the sections' times add.
+fn ring_samples(values: &[f32; PARAM_COUNT], sample_rate: f32) -> usize {
+    const DOWN_120_DB: f32 = 13.8;
+    let mut seconds = 0.0f32;
+    for band in (0..BANDS).filter(|&band| !band_is_flat(values, band)) {
+        let pass = matches!(filter_kind(values[type_index(band)]), FilterType::HighPass | FilterType::LowPass);
+        let sharpened = if pass { 1.0 } else { 10.0_f32.powf(values[gain_index(band)].abs() / 40.0) };
+        let q = values[q_index(band)].max(0.2) * sharpened;
+        seconds += DOWN_120_DB * q / (std::f32::consts::PI * values[freq_index(band)].max(20.0));
+    }
+    (seconds * sample_rate).ceil() as usize
+}
+
+/// How long Delta takes to fade in or out, in milliseconds.
+const DELTA_GLIDE_MS: f32 = 20.0;
 
 /// Samples of delay the linear-phase mode reports.
 pub const LINEAR_LATENCY: usize = FIR_LEN / 2;
@@ -387,7 +506,7 @@ fn run_bands(channel: &mut Channel, x: f32) -> f32 {
 
 fn design_analog_zl(values: &[f32; PARAM_COUNT], host_rate: f32) -> [f32; FIR_LEN] {
     let design_rate = host_rate * 16.0;
-    let stages: Vec<Stage> = (0..BANDS).map(|band| stage_for_band(values, band, design_rate)).collect();
+    let stages: [Stage; BANDS] = std::array::from_fn(|band| stage_for_band(values, band, design_rate));
     let mut re = [0.0f32; FIR_LEN];
     let mut im = [0.0f32; FIR_LEN];
     for bin in 0..=FIR_LEN / 2 {

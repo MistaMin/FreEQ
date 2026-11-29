@@ -49,6 +49,13 @@ fn step(rig: &mut Rig, index: usize) {
             rig.feed(0.4);
         }
         19 => rig.editor.focus_changed(false),
+        20 => rig.host_sets("delta", 1.0),
+        21 => {
+            let (x, y) = middle(rig.editor.control_bounds(openplugin_eq::params::AUTOGAIN_INDEX));
+            rig.click(x, y);
+        }
+        22..=24 => rig.feed(0.23),
+        25 => rig.host_sets("delta", 0.0),
         // The signal stops: the meters and the analyser fall.
         _ => rig.editor.tick(1.0 / 30.0),
     }
@@ -163,6 +170,9 @@ fn shots() {
     rig.host_sets("b5_freq", 16000.0);
     rig.host_sets("phase", 1.0);
     rig.host_sets("trim", -3.0);
+    rig.host_sets("autogain", 1.0);
+    rig.host_sets("delta", 1.0);
+    music(&mut rig);
     let (x, y) = middle(rig.editor.control_bounds(type_index(5) + 1));
     rig.editor.mouse_move(x, y);
     rig.editor.key_down(openplugin::core::editor::Key::Tab, Default::default());

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Marcos Quirino Deida
-//! OpenPlugin trait adapter. Audio-thread `process` only calls `EqDsp::process_sample`.
+//! OpenPlugin trait adapter. Audio-thread `process` only calls `EqDsp::process_block`.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use openplugin::core::EditorState;
+use openplugin::core::{AaxIds, AuIds, EditorState};
 use openplugin::dri::goodlookindri::spectrum::SampleRing;
 use openplugin::prelude::*;
 
@@ -15,7 +15,7 @@ use crate::params::{PARAM_COUNT, PARAMS};
 static INFO: PluginInfo = PluginInfo::new(
     "https://github.com/MistaMin/FreEQ",
     "FreEQ",
-    "MistaMin",
+    "OpenGrid",
     "0.2.1",
     Category::Eq,
     &PARAMS,
@@ -33,6 +33,8 @@ pub struct Shared {
     /// Largest absolute sample since the editor last looked: input L and R, output L and R.
     peaks: [AtomicU32; 4],
     rate: AtomicU32,
+    /// The autogain being applied, in dB.
+    autogain: AtomicU32,
     /// Open editors. The rings are filled only while there is one.
     watchers: AtomicU32,
 }
@@ -44,6 +46,7 @@ impl Shared {
             post: SampleRing::new(),
             peaks: std::array::from_fn(|_| AtomicU32::new(0)),
             rate: AtomicU32::new(48000.0f32.to_bits()),
+            autogain: AtomicU32::new(0.0f32.to_bits()),
             watchers: AtomicU32::new(0),
         }
     }
@@ -55,6 +58,11 @@ impl Shared {
 
     pub fn sample_rate(&self) -> f32 {
         f32::from_bits(self.rate.load(Ordering::Relaxed))
+    }
+
+    /// The autogain being applied, in dB.
+    pub fn autogain_db(&self) -> f32 {
+        f32::from_bits(self.autogain.load(Ordering::Relaxed))
     }
 
     /// An editor started (`true`) or stopped looking.
@@ -145,12 +153,10 @@ impl EqPlugin {
         if watched {
             publish(&self.shared.pre, io, shown);
         }
-        for (channel, samples) in io.iter_mut().enumerate().take(8) {
-            let count = frames.min(samples.len());
-            self.dsp.process_channel(channel, &mut samples[..count]);
-        }
+        self.dsp.process_block(io, frames);
         if watched {
             publish(&self.shared.post, io, shown);
+            self.shared.autogain.store(self.dsp.autogain_db().to_bits(), Ordering::Relaxed);
             for (slot, peak) in self.shared.peaks.iter().zip(self.dsp.block_peaks()) {
                 if peak > f32::from_bits(slot.load(Ordering::Relaxed)) {
                     slot.store(peak.to_bits(), Ordering::Relaxed);
@@ -185,6 +191,11 @@ impl Plugin for EqPlugin {
         self.dsp.latency()
     }
 
+    // A filter rings after its input stops: seconds for a sharp band at 20 Hz.
+    fn tail(&self) -> Tail {
+        Tail::from_samples(self.dsp.tail())
+    }
+
     fn set_param(&mut self, id: &str, value: f32) -> bool {
         let Some(index) = PARAMS.iter().position(|param| param.id == id) else {
             return false;
@@ -213,6 +224,17 @@ impl Plugin for EqPlugin {
     // The state is the parameters and nothing else, so a save or load never touches the engine.
     fn state_is_parameters_only(&self) -> bool {
         true
+    }
+
+    // The Audio Unit codes of 0.1.0 and 0.2.0. Sessions find the plugin by them, so they stay.
+    fn au_ids(&self) -> Option<AuIds> {
+        Some(AuIds { subtype: *b"FrEQ", manufacturer: *b"MstM" })
+    }
+
+    // Fixed from 0.2.1 on, with OpenGrid's manufacturer code. 0.2.0 used IDs hashed from the plugin
+    // id, which cannot go in a page table.
+    fn aax_ids(&self) -> Option<AaxIds> {
+        Some(AaxIds { manufacturer: *b"OpGd", product: *b"FrEQ", mono: *b"FrEM", stereo: *b"FrES" })
     }
 
     fn editor_state(&self) -> Option<EditorState> {

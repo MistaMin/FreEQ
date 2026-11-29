@@ -42,7 +42,7 @@ jobs:
         working-directory: src/FreEQ
         run: |
           & "$env:GITHUB_WORKSPACE\Dependencies\OpenPluginSDK\scripts\windows\build_plugin.ps1" `
-            -ManifestPath openplugin-eq\Cargo.toml -Name FreEQ -Manufacturer MistaMin -TtlBin lv2_ttl -Editor `
+            -ManifestPath openplugin-eq\Cargo.toml -Name FreEQ -Manufacturer OpenGrid -TtlBin lv2_ttl -Editor -Tail `
             -Formats "clap,lv2,vst3" -Vst3Sdk "$env:GITHUB_WORKSPACE\Dependencies\vst3sdk" `
             -Out "$env:GITHUB_WORKSPACE\out" -WorkDir "$env:GITHUB_WORKSPACE\work"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -109,7 +109,7 @@ jobs:
         working-directory: src/FreEQ
         run: |
           "$GITHUB_WORKSPACE/Dependencies/OpenPluginSDK/scripts/build_plugin_linux.sh" \
-            --manifest-path openplugin-eq/Cargo.toml --name FreEQ --manufacturer MistaMin --ttl-bin lv2_ttl \
+            --manifest-path openplugin-eq/Cargo.toml --name FreEQ --manufacturer OpenGrid --ttl-bin lv2_ttl --tail \
             --standalone-bin openplugin-eq --allow-lib libasound.so.2 --editor \
             --formats clap,lv2,vst3,standalone --strip --vst3-sdk "$GITHUB_WORKSPACE/Dependencies/vst3sdk" \
             --out "$GITHUB_WORKSPACE/out" --work-dir "$GITHUB_WORKSPACE/work"

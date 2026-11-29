@@ -5,7 +5,7 @@
 use openplugin::prelude::*;
 
 pub const BANDS: usize = 6;
-pub const PARAM_COUNT: usize = BANDS * 4 + 2;
+pub const PARAM_COUNT: usize = BANDS * 4 + 4;
 pub const PHASE_CHOICES: &[&str] = &["Minimum", "Linear", "Analog ZL"];
 pub const TYPE_CHOICES: &[&str] = &["Peak", "High Pass", "Low Pass", "Low Shelf", "High Shelf"];
 
@@ -23,6 +23,9 @@ pub const fn q_index(band: usize) -> usize {
 }
 pub const PHASE_INDEX: usize = BANDS * 4;
 pub const TRIM_INDEX: usize = BANDS * 4 + 1;
+// Added in 0.2.1, after the others so every older index keeps its meaning.
+pub const AUTOGAIN_INDEX: usize = BANDS * 4 + 2;
+pub const DELTA_INDEX: usize = BANDS * 4 + 3;
 
 const DEFAULT_FREQ: [f32; BANDS] = [50.0, 92.0, 500.0, 3339.0, 7885.0, 10992.0];
 const DEFAULT_GAIN: [f32; BANDS] = [0.0, 0.0, 7.9, 2.8, 0.0, 0.0];
@@ -56,6 +59,8 @@ pub static PARAMS: [ParamInfo; PARAM_COUNT] = [
     ParamInfo::new("b6_q", "Band 6 Q", 0.2, 8.0, DEFAULT_Q[5], Unit::None).with_taper(Taper::Log),
     ParamInfo::new("phase", "Phase", 0.0, 2.0, 0.0, Unit::Choice).with_choices(PHASE_CHOICES),
     ParamInfo::new("trim", "Trim", -24.0, 24.0, 0.0, Unit::Db),
+    ParamInfo::new("autogain", "Autogain", 0.0, 1.0, 0.0, Unit::Toggle),
+    ParamInfo::new("delta", "Delta", 0.0, 1.0, 0.0, Unit::Toggle),
 ];
 
 /// One hue per band, low band to high band, picked to read on the dark plot.

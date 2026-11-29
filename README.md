@@ -14,6 +14,7 @@ A six-band equaliser written in Rust on the [OpenPlugin SDK](https://github.com/
 - **Six bands.** Each is a peak, high pass, low pass, low shelf or high shelf, from 20 Hz to 20 kHz, with gain, frequency and Q.
 - **A graph you work on.** Drag a node for frequency and gain, turn the wheel for Q, double-click to flatten. Each band draws its own curve in its colour, and the sum is in white.
 - **Analyser.** The input is a line and the output is a fill, so you see what the equaliser did. LIVE, FREEZE and OFF.
+- **Autogain and Delta.** Autogain keeps the output as loud as the input. Delta plays only what the equaliser changes.
 - **Three phase modes.** Minimum phase (no delay), linear phase (512 samples) and Analog ZL (no delay, closer to the analogue shape in the top octave).
 - **Meters.** Stereo input and output meters with peak hold.
 - **Light on the CPU.** One minimum-phase instance uses about 0.01% of a core idle and 0.12% fully loaded. The linear-phase modes use about 0.17%. See [FREEQ.md](FREEQ.md).
@@ -34,10 +35,11 @@ The macOS and Windows installers let you choose the formats. On Linux, unpack th
 
 ## Limits of 0.2.1
 
-- The **AAX** build has no page table, so it fails that one AAX Validator test, and it has not been tried in Pro Tools.
+- The **AAX** build passes the AAX Validator but has not been tried in Pro Tools. Its IDs changed, so a Pro Tools session saved with 0.2.0 will not find it.
+- In **linear phase** and **Analog ZL**, a parameter change makes one memory allocation on the audio thread. Minimum phase makes none.
 - The **Windows** and **Linux** builds pass their tests and format validators on the build machines. They have not been tried in a DAW.
 - The Windows installer is **not code-signed**, so Windows asks before running it.
-- The standalone app plays a built-in test signal. It has no audio input.
+- The standalone app plays a built-in test signal out loud (`--silent` runs it without sound). It has no audio input.
 
 ## Build
 
@@ -45,11 +47,11 @@ You need Rust and the OpenPlugin SDK checkout (it includes GoodLookin DRI) at th
 
 ```sh
 cargo build --release --manifest-path openplugin-eq/Cargo.toml --bin openplugin-eq   # the standalone window
-cargo test  --release --manifest-path openplugin-eq/Cargo.toml                       # 17 tests
+cargo test  --release --manifest-path openplugin-eq/Cargo.toml                       # 41 tests
 openplugin-eq/target/release/openplugin-eq --smoke                                   # opens the window, draws and exits 0
 ```
 
-The plugin bundles come from the SDK's `scripts/build_plugin.sh` ([`docs/BUILD.md`](https://github.com/MistaMin/OpenPluginSDK/blob/main/docs/BUILD.md)), with `--ttl-bin lv2_ttl` for LV2 and `--au-subtype FrEQ --au-manufacturer MstM` to keep the Audio Unit's identity.
+The plugin bundles come from the SDK's `scripts/build_plugin.sh` ([`docs/BUILD.md`](https://github.com/MistaMin/OpenPluginSDK/blob/main/docs/BUILD.md)), with `--ttl-bin lv2_ttl` for LV2, and `--editor --tail --aax-pages --manufacturer OpenGrid`.
 
 ## Documents
 
