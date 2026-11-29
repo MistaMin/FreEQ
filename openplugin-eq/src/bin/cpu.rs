@@ -6,23 +6,34 @@ use openplugin::prelude::{ChannelsMut, Plugin};
 use openplugin_eq::EqPlugin;
 use std::hint::black_box;
 
+#[cfg(target_os = "macos")]
 #[repr(C)]
 struct Timespec {
     tv_sec: i64,
     tv_nsec: i64,
 }
 
+#[cfg(target_os = "macos")]
 const CLOCK_PROCESS_CPUTIME_ID: i32 = 12;
 
+#[cfg(target_os = "macos")]
 extern "C" {
     fn clock_gettime(clock_id: i32, ts: *mut Timespec) -> i32;
 }
 
+#[cfg(target_os = "macos")]
 fn cpu_now() -> f64 {
     let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
     let rc = unsafe { clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &mut ts) };
     assert_eq!(rc, 0);
     ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+// shortcut: wall time off macOS, where only the build matters; use a CPU clock before quoting numbers there.
+#[cfg(not(target_os = "macos"))]
+fn cpu_now() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
 }
 
 const SR: f32 = 48000.0;
