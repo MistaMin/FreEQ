@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Marcos Quirino Deida
 //! CPU time of the shipped OpenPlugin EQ process path. Release build only.
 
-use openplugin::prelude::Plugin;
+use openplugin::prelude::{ChannelsMut, Plugin};
 use openplugin_eq::EqPlugin;
 use std::hint::black_box;
 
@@ -50,7 +50,7 @@ fn once(case: &str, source: &[f32], mut setup: impl FnMut(&mut EqPlugin)) -> f64
         let start = block * BLOCK;
         io[0].copy_from_slice(&source[start..start + BLOCK]);
         io[1].copy_from_slice(&source[start..start + BLOCK]);
-        plugin.process(&mut io, BLOCK);
+        plugin.process(&mut ChannelsMut::new(&mut io), BLOCK);
     }
     let mut sink = 0.0f32;
     let begin = cpu_now();
@@ -58,7 +58,7 @@ fn once(case: &str, source: &[f32], mut setup: impl FnMut(&mut EqPlugin)) -> f64
         let start = (WARM_BLOCKS + block) * BLOCK;
         io[0].copy_from_slice(&source[start..start + BLOCK]);
         io[1].copy_from_slice(&source[start..start + BLOCK]);
-        plugin.process(&mut io, BLOCK);
+        plugin.process(&mut ChannelsMut::new(&mut io), BLOCK);
         sink += io[0][0];
     }
     let with_copy = cpu_now() - begin;
@@ -133,7 +133,7 @@ fn song(source: &[f32], dsp_name: &str, dsp_value: f32) {
             for plugin in &mut plugins {
                 io[0].copy_from_slice(slice);
                 io[1].copy_from_slice(slice);
-                plugin.process(&mut io, BLOCK);
+                plugin.process(&mut ChannelsMut::new(&mut io), BLOCK);
             }
         }
         let mut sink = 0.0_f32;
@@ -144,7 +144,7 @@ fn song(source: &[f32], dsp_name: &str, dsp_value: f32) {
             for plugin in &mut plugins {
                 io[0].copy_from_slice(slice);
                 io[1].copy_from_slice(slice);
-                plugin.process(&mut io, BLOCK);
+                plugin.process(&mut ChannelsMut::new(&mut io), BLOCK);
                 sink += io[0][0];
             }
         }

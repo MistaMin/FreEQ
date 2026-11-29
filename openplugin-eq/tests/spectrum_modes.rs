@@ -4,7 +4,7 @@ use goodlookindri_shell::Framebuffer;
 use openplugin::dri::goodlookindri::color::Color;
 use openplugin::dri::goodlookindri::scene::Cmd;
 use openplugin::dri::goodlookindri::spectrum::SampleRing;
-use openplugin::prelude::Plugin;
+use openplugin::prelude::{ChannelsMut, Plugin};
 use openplugin_eq::{pointer_down, render, spectrum_view, EqPlugin, Gesture, Spectrum, SpectrumMode};
 
 /// Empty plot: 200 Hz at -9 dB, away from every default node and from the curve.
@@ -17,7 +17,7 @@ fn feed(plugin: &mut EqPlugin, ring: &SampleRing, step: f32) {
             io[0][i] = ((block * 512 + i) as f32 * step).sin() * 0.25;
             io[1][i] = io[0][i];
         }
-        plugin.process(&mut io, 512);
+        plugin.process(&mut ChannelsMut::new(&mut io), 512);
         ring.push(&[&io[0], &io[1]]);
     }
 }
@@ -27,7 +27,7 @@ fn drawn(plugin: &EqPlugin, spectrum: &mut Spectrum) -> (String, bool) {
     let list = render(plugin, 980.0, 640.0, Some(spectrum));
     let mut words = String::new();
     let mut analyser = false;
-    for cmd in &list.scene.cmds {
+    for cmd in &list.scene().cmds {
         match cmd {
             Cmd::Text { text, .. } => {
                 words.push_str(text);
@@ -113,7 +113,7 @@ fn frozen_keeps_its_picture_and_off_draws_none() {
     let (words, analyser) = drawn(&plugin, &mut spectrum);
     assert!(!analyser, "off paints no spectrum");
     assert!(words.contains("FFT OFF") && words.contains("TRIM"), "off says so and the rest is drawn");
-    let lines = render(&plugin, 980.0, 640.0, Some(&mut spectrum)).scene.cmds.iter().filter(|cmd| matches!(cmd, Cmd::Line { .. })).count();
+    let lines = render(&plugin, 980.0, 640.0, Some(&mut spectrum)).scene().cmds.iter().filter(|cmd| matches!(cmd, Cmd::Line { .. })).count();
     assert!(lines > 200, "the EQ curve is still drawn, {lines} lines");
 
     // Live again: the FFT picks up the audio that arrived meanwhile.
@@ -131,7 +131,7 @@ fn frozen_keeps_its_picture_and_off_draws_none() {
             let list = render(&plugin, 980.0, 640.0, Some(&mut spectrum));
             let mut frame = Framebuffer::new(1960, 1280);
             frame.clear(Color(0xff000000));
-            frame.replay(&list.scene, 2.0);
+            frame.replay(list.scene(), 2.0);
             std::fs::write(format!("{dir}/fft-{mode:?}.ppm"), frame.to_ppm()).unwrap();
         }
     }

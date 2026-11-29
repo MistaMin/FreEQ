@@ -7,18 +7,17 @@ use openplugin::prelude::*;
 use crate::dsp::EqDsp;
 use crate::params::{PARAM_COUNT, PARAMS};
 
-static INFO: PluginInfo = PluginInfo {
-    id: "https://github.com/MistaMin/FreEQ",
-    name: "FreEQ",
-    vendor: "MistaMin",
-    url: "https://github.com/MistaMin/FreEQ",
-    email: "contact@mistamin.com",
-    version: "0.2.0",
-    category: Category::Eq,
-    params: &PARAMS,
-    is_instrument: false,
-    has_editor: true,
-};
+static INFO: PluginInfo = PluginInfo::new(
+    "https://github.com/MistaMin/FreEQ",
+    "FreEQ",
+    "MistaMin",
+    "0.2.1",
+    Category::Eq,
+    &PARAMS,
+)
+.with_url("https://github.com/MistaMin/FreEQ")
+.with_email("contact@mistamin.com")
+.with_editor(true);
 
 pub struct EqPlugin {
     values: [f32; PARAM_COUNT],
@@ -118,7 +117,7 @@ impl Plugin for EqPlugin {
             .map(|index| self.values[index])
     }
 
-    fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
+    fn process(&mut self, io: &mut [&mut [f32]], frames: usize) {
         let channels = io.len().min(8);
         for channel in 0..channels {
             let available = io[channel].len();

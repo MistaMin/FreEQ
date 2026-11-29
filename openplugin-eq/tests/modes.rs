@@ -1,6 +1,6 @@
 //! Linear phase and Analog ZL still sit on the six-band EQ.
 
-use openplugin::prelude::Plugin;
+use openplugin::prelude::{ChannelsMut, Plugin};
 use openplugin_eq::{pointer_down, EqPlugin, Gesture};
 
 fn select_phase(plugin: &mut EqPlugin, mode: usize) {
@@ -41,7 +41,7 @@ fn level_db(plugin: &mut EqPlugin, hz: f32) -> f64 {
             io[0][i] = sample;
             io[1][i] = sample;
         }
-        plugin.process(&mut io, 512);
+        plugin.process(&mut ChannelsMut::new(&mut io), 512);
         for &sample in &io[0] {
             if produced >= 8192 && counted < 8192 {
                 let y = sample as f64;

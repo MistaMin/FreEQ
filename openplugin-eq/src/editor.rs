@@ -251,7 +251,9 @@ pub fn paint(plugin: &EqPlugin, scene: &mut Scene, width: f32, height: f32, spec
 
 pub fn render(plugin: &EqPlugin, width: f32, height: f32, spectrum: Option<&mut Spectrum>) -> DrawList {
     let mut list = DrawList::new();
-    paint(plugin, &mut list.scene, width, height, spectrum);
+    let mut scene = Scene::new();
+    paint(plugin, &mut scene, width, height, spectrum);
+    list.append(scene);
     list
 }
 

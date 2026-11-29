@@ -6,7 +6,7 @@ use openplugin::dri::DrawCmd;
 use openplugin::dri::goodlookindri::color::Color;
 use openplugin::dri::goodlookindri::scene::{Cmd, Point};
 use openplugin::dri::goodlookindri::spectrum::SampleRing;
-use openplugin::prelude::Plugin;
+use openplugin::prelude::{ChannelsMut, Plugin};
 use openplugin_eq::{render, spectrum_view, EqPlugin};
 
 fn rgba(color: Color) -> String {
@@ -30,14 +30,14 @@ fn main() {
             io[0][i] = (n * 0.13).sin() * 0.2 + (n * 0.05).sin() * 0.12 + (n * 0.31).sin() * 0.05;
             io[1][i] = io[0][i];
         }
-        plugin.process(&mut io, 512);
+        plugin.process(&mut ChannelsMut::new(&mut io), 512);
         ring.push(&[&io[0], &io[1]]);
     }
     let mut view = spectrum_view();
     view.update(&ring, 1.0 / 30.0, 48000.0);
     let list = render(&plugin, width, height, Some(&mut view));
     println!("SIZE {width} {height}");
-    for cmd in &list.scene.cmds {
+    for cmd in &list.scene().cmds {
         match cmd {
             Cmd::FillEllipse { rect, top, bottom, diagonal } => {
                 println!(
@@ -101,11 +101,12 @@ fn main() {
                 println!("CLIP {:.2} {:.2} {:.2} {:.2} {:.2}", rect.x, rect.y, rect.w, rect.h, radius);
             }
             Cmd::PopClip => println!("POP"),
+            _ => eprintln!("snapshot: unhandled draw command"),
         }
     }
     let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
     let rgba = |color: &openplugin::dri::Color| format!("{} {} {} 255", byte(color.r), byte(color.g), byte(color.b));
-    for cmd in &list.commands {
+    for cmd in list.commands() {
         match cmd {
             DrawCmd::FillRect { x, y, w, h, color } => {
                 let c = rgba(color);

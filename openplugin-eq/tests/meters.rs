@@ -1,6 +1,6 @@
 //! Input and output meters: where they tap the signal, and how the bar and the hold marker move.
 
-use openplugin::prelude::Plugin;
+use openplugin::prelude::{ChannelsMut, Plugin};
 use openplugin_eq::dsp::{METER_FALL_DB_PER_S, METER_FLOOR_DB, METER_HOLD_S};
 use openplugin_eq::EqPlugin;
 
@@ -28,7 +28,7 @@ fn run(plugin: &mut EqPlugin, blocks: usize, left: f32, right: f32, phase: &mut 
             io[1][i] = s * right;
         }
         *phase += BLOCK;
-        plugin.process(&mut io, BLOCK);
+        plugin.process(&mut ChannelsMut::new(&mut io), BLOCK);
     }
 }
 
@@ -109,13 +109,13 @@ fn fall_rate_does_not_depend_on_block_size() {
     for block in [64usize, 480, 2048] {
         let mut plugin = flat_plugin();
         let mut io = vec![vec![0.5_f32; block]; 2];
-        plugin.process(&mut io, block);
+        plugin.process(&mut ChannelsMut::new(&mut io), block);
         let peak = plugin.output_meter()[0].level_db;
         let blocks = (RATE * 0.5 / block as f32).round() as usize;
         for _ in 0..blocks {
             io[0].fill(0.0);
             io[1].fill(0.0);
-            plugin.process(&mut io, block);
+            plugin.process(&mut ChannelsMut::new(&mut io), block);
         }
         let seconds = blocks as f32 * block as f32 / RATE;
         fell.push((peak - plugin.output_meter()[0].level_db) / seconds);

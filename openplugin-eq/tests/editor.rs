@@ -2,7 +2,7 @@
 
 use openplugin::dri::goodlookindri::scene::Cmd;
 use openplugin::dri::goodlookindri::spectrum::SampleRing;
-use openplugin::prelude::Plugin;
+use openplugin::prelude::{ChannelsMut, Plugin};
 use openplugin_eq::{render, spectrum_view, EqPlugin};
 
 #[test]
@@ -17,7 +17,7 @@ fn editor_draws_the_graph_eq() {
             io[0][i] = (n * 0.17).sin() * 0.25 + (n * 0.07).sin() * 0.1;
             io[1][i] = io[0][i];
         }
-        plugin.process(&mut io, 512);
+        plugin.process(&mut ChannelsMut::new(&mut io), 512);
         ring.push(&[&io[0], &io[1]]);
     }
     let mut view = spectrum_view();
@@ -26,7 +26,7 @@ fn editor_draws_the_graph_eq() {
     let mut text = String::new();
     let mut lines = 0;
     let mut clipped = false;
-    for cmd in &list.scene.cmds {
+    for cmd in &list.scene().cmds {
         match cmd {
             Cmd::Text { text: label, .. } => {
                 text.push_str(label);
@@ -116,7 +116,7 @@ fn shape_of(plugin: &EqPlugin) -> Vec<(i32, i32)> {
     let (cx, cy) = (24.0 + 40.0 + 32.5, 430.0 + 10.0 + 17.0);
     let list = render(plugin, 980.0, 640.0, None);
     let mut found = Vec::new();
-    for cmd in &list.scene.cmds {
+    for cmd in &list.scene().cmds {
         if let Cmd::StrokePoly { pts, .. } = cmd {
             if pts.iter().all(|p| (p.x - cx).abs() <= 21.0 && (p.y - cy).abs() <= 10.0) {
                 found.push(pts.iter().map(|p| ((p.x - cx).round() as i32, (p.y - cy).round() as i32)).collect::<Vec<_>>());

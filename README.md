@@ -43,7 +43,7 @@ These come from the OpenPlugin SDK's format shells, not from FreEQ's DSP. [FREEQ
 
 ## Build
 
-You need Rust and the OpenPlugin SDK and GoodLookin checkouts at the paths named in [`openplugin-eq/Cargo.toml`](openplugin-eq/Cargo.toml).
+You need Rust and the OpenPlugin SDK checkout (it includes GoodLookin DRI) at the path named in [`openplugin-eq/Cargo.toml`](openplugin-eq/Cargo.toml).
 
 ```sh
 cargo build --release --manifest-path openplugin-eq/Cargo.toml --bin openplugin-eq   # the standalone window
@@ -51,7 +51,7 @@ cargo test  --release --manifest-path openplugin-eq/Cargo.toml                  
 openplugin-eq/target/release/openplugin-eq --smoke                                   # draws a frame and exits 0
 ```
 
-The VST3, Audio Unit, AAX, CLAP and LV2 builds come from the SDK's native shells. The build is in the SDK's [`docs/SHELL.md`](https://github.com/MistaMin/OpenPluginSDK/blob/main/docs/SHELL.md).
+The plugin bundles come from the SDK's `scripts/build_plugin.sh` ([`docs/BUILD.md`](https://github.com/MistaMin/OpenPluginSDK/blob/main/docs/BUILD.md)), with `--ttl-bin lv2_ttl` for LV2 and `--au-subtype FrEQ --au-manufacturer MstM` to keep the Audio Unit's identity.
 
 ## Documents
 

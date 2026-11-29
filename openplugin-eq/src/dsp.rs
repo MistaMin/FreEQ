@@ -4,8 +4,7 @@
 //! path. Linear phase is a symmetric FIR of that magnitude. Analog ZL designs
 //! the same sections at 16× and renders a causal kernel with no latency.
 
-use openplugin::dsp::BlockConvolver;
-use openplugin::prelude::{Biquad, FilterType};
+use openplugin::dsp::{Biquad, BlockConvolver, FilterType};
 
 use crate::params::{
     freq_index, gain_index, q_index, type_index, BANDS, PARAM_COUNT, PHASE_INDEX, TRIM_INDEX,
