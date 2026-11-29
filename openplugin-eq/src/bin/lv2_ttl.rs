@@ -10,7 +10,7 @@ fn main() {
         eprintln!("usage: lv2_ttl <folder> <library stem>");
         std::process::exit(2);
     };
-    if let Err(e) = openplugin::targets::lv2::write_bundle(&EqPlugin::new(), std::path::Path::new(dir), stem, false) {
+    if let Err(e) = openplugin::targets::lv2::write_bundle_for_editor(&EqPlugin::new(), std::path::Path::new(dir), stem, Some(openplugin_eq::make_editor)) {
         eprintln!("{dir}: {e}");
         std::process::exit(1);
     }

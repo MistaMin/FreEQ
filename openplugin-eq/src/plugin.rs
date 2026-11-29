@@ -2,6 +2,11 @@
 // Copyright (c) 2026 Marcos Quirino Deida
 //! OpenPlugin trait adapter. Audio-thread `process` only calls `EqDsp::process_sample`.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use openplugin::core::EditorState;
+use openplugin::dri::goodlookindri::spectrum::SampleRing;
 use openplugin::prelude::*;
 
 use crate::dsp::EqDsp;
@@ -19,9 +24,62 @@ static INFO: PluginInfo = PluginInfo::new(
 .with_email("contact@mistamin.com")
 .with_editor(true);
 
+/// What the engine shows its editor. The audio thread writes with atomics only.
+pub struct Shared {
+    /// The signal before the first band, for the analyser.
+    pub pre: SampleRing,
+    /// The signal after trim.
+    pub post: SampleRing,
+    /// Largest absolute sample since the editor last looked: input L and R, output L and R.
+    peaks: [AtomicU32; 4],
+    rate: AtomicU32,
+    /// Open editors. The rings are filled only while there is one.
+    watchers: AtomicU32,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Self {
+            pre: SampleRing::new(),
+            post: SampleRing::new(),
+            peaks: std::array::from_fn(|_| AtomicU32::new(0)),
+            rate: AtomicU32::new(48000.0f32.to_bits()),
+            watchers: AtomicU32::new(0),
+        }
+    }
+
+    /// The peak of meter `index` since the last call, linear.
+    pub fn take_peak(&self, index: usize) -> f32 {
+        f32::from_bits(self.peaks[index].swap(0, Ordering::Relaxed))
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        f32::from_bits(self.rate.load(Ordering::Relaxed))
+    }
+
+    /// An editor started (`true`) or stopped looking.
+    pub fn watch(&self, on: bool) {
+        if on {
+            self.watchers.fetch_add(1, Ordering::Relaxed);
+        } else {
+            let _ = self.watchers.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+        }
+    }
+}
+
+/// Channels one and two, `frames` long, into `ring`.
+fn publish(ring: &SampleRing, io: &[&mut [f32]], frames: usize) {
+    match io {
+        [left, right, ..] => ring.push(&[&left[..frames], &right[..frames]]),
+        [mono] => ring.push(&[&mono[..frames]]),
+        [] => {}
+    }
+}
+
 pub struct EqPlugin {
     values: [f32; PARAM_COUNT],
     dsp: EqDsp,
+    shared: Arc<Shared>,
 }
 
 impl EqPlugin {
@@ -33,6 +91,7 @@ impl EqPlugin {
         let mut plugin = Self {
             values,
             dsp: EqDsp::new(),
+            shared: Arc::new(Shared::new()),
         };
         plugin.dsp.prepare(48000.0, 2);
         plugin.dsp.set_params(&plugin.values);
@@ -69,11 +128,35 @@ impl EqPlugin {
         self.dsp.sample_rate()
     }
 
-    /// In-place stereo block. The window's audio callback uses this so it does not build a `Vec` per buffer.
+    /// What the editor reads: the analyser rings and the meter peaks.
+    pub fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
+    }
+
+    /// In-place stereo block, for the standalone's audio callback.
     pub fn process_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
-        self.dsp.process_channel(0, &mut left[..frames]);
-        self.dsp.process_channel(1, &mut right[..frames]);
+        self.run(&mut [left, right], frames);
+    }
+
+    fn run(&mut self, io: &mut [&mut [f32]], frames: usize) {
+        let watched = self.shared.watchers.load(Ordering::Relaxed) > 0;
+        let shown = io.iter().take(2).map(|channel| channel.len()).fold(frames, usize::min);
+        if watched {
+            publish(&self.shared.pre, io, shown);
+        }
+        for (channel, samples) in io.iter_mut().enumerate().take(8) {
+            let count = frames.min(samples.len());
+            self.dsp.process_channel(channel, &mut samples[..count]);
+        }
+        if watched {
+            publish(&self.shared.post, io, shown);
+            for (slot, peak) in self.shared.peaks.iter().zip(self.dsp.block_peaks()) {
+                if peak > f32::from_bits(slot.load(Ordering::Relaxed)) {
+                    slot.store(peak.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
     }
 }
 
@@ -90,6 +173,7 @@ impl Plugin for EqPlugin {
 
     fn prepare(&mut self, sample_rate: f32, _max_block: usize, channels: usize) {
         self.dsp.prepare(sample_rate, channels);
+        self.shared.rate.store(self.dsp.sample_rate().to_bits(), Ordering::Relaxed);
         self.dsp.set_params(&self.values);
     }
 
@@ -118,11 +202,20 @@ impl Plugin for EqPlugin {
     }
 
     fn process(&mut self, io: &mut [&mut [f32]], frames: usize) {
-        let channels = io.len().min(8);
-        for channel in 0..channels {
-            let available = io[channel].len();
-            let count = frames.min(available);
-            self.dsp.process_channel(channel, &mut io[channel][..count]);
-        }
+        self.run(io, frames);
+    }
+
+    // An equaliser reads no MIDI. Without this the VST3 lists a parameter for every MIDI controller.
+    fn note_ports(&self) -> NotePorts {
+        NotePorts { input: false, output: false }
+    }
+
+    // The state is the parameters and nothing else, so a save or load never touches the engine.
+    fn state_is_parameters_only(&self) -> bool {
+        true
+    }
+
+    fn editor_state(&self) -> Option<EditorState> {
+        Some(self.shared.clone())
     }
 }

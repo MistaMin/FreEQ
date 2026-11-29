@@ -11,7 +11,6 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
 cpal = "0.15"
-goodlookindri-shell = { path = "../../../Dependencies/OpenPluginSDK/crates/goodlookindri/shell" }
 openplugin = { path = "../../../Dependencies/OpenPluginSDK/crates/openplugin" }
 openplugin-targets = { path = "../../../Dependencies/OpenPluginSDK/crates/openplugin-targets" }
 

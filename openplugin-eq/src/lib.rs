@@ -8,9 +8,9 @@ pub mod editor;
 pub mod params;
 pub mod plugin;
 
-pub use editor::{paint, pointer_down, pointer_drag, render, spectrum_view, Gesture, Spectrum, SpectrumMode};
+pub use editor::{make_editor, FreEqEditor, SpectrumMode};
 pub use plugin::EqPlugin;
 
-openplugin_targets::export_clap!(EqPlugin);
-openplugin_targets::export_lv2!(EqPlugin);
-openplugin_targets::export_shell!(EqPlugin);
+openplugin_targets::export_clap!(EqPlugin, editor = make_editor);
+openplugin_targets::export_lv2!(EqPlugin, editor = make_editor);
+openplugin_targets::export_shell!(EqPlugin, editor = make_editor);

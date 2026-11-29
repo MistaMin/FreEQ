@@ -42,7 +42,7 @@ jobs:
         working-directory: src/FreEQ
         run: |
           & "$env:GITHUB_WORKSPACE\Dependencies\OpenPluginSDK\scripts\windows\build_plugin.ps1" `
-            -ManifestPath openplugin-eq\Cargo.toml -Name FreEQ -Manufacturer MistaMin -TtlBin lv2_ttl `
+            -ManifestPath openplugin-eq\Cargo.toml -Name FreEQ -Manufacturer MistaMin -TtlBin lv2_ttl -Editor `
             -Formats "clap,lv2,vst3" -Vst3Sdk "$env:GITHUB_WORKSPACE\Dependencies\vst3sdk" `
             -Out "$env:GITHUB_WORKSPACE\out" -WorkDir "$env:GITHUB_WORKSPACE\work"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -98,20 +98,24 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev libxcb1-dev lv2-dev sordi
+          sudo apt-get install -y --no-install-recommends libasound2-dev xvfb lv2-dev sordi
 
       - name: Tests
         working-directory: src/FreEQ/openplugin-eq
         run: cargo test --release --locked
 
-      # No standalone: the window shell has no Linux backend.
-      - name: Build CLAP, LV2 and VST3
+      # The standalone plays through ALSA, so it may link libasound.
+      - name: Build CLAP, LV2, VST3 and standalone
         working-directory: src/FreEQ
         run: |
           "$GITHUB_WORKSPACE/Dependencies/OpenPluginSDK/scripts/build_plugin_linux.sh" \
             --manifest-path openplugin-eq/Cargo.toml --name FreEQ --manufacturer MistaMin --ttl-bin lv2_ttl \
-            --formats clap,lv2,vst3 --strip --vst3-sdk "$GITHUB_WORKSPACE/Dependencies/vst3sdk" \
+            --standalone-bin openplugin-eq --allow-lib libasound.so.2 --editor \
+            --formats clap,lv2,vst3,standalone --strip --vst3-sdk "$GITHUB_WORKSPACE/Dependencies/vst3sdk" \
             --out "$GITHUB_WORKSPACE/out" --work-dir "$GITHUB_WORKSPACE/work"
+
+      - name: Standalone smoke test
+        run: xvfb-run -a out/FreEQ --smoke
 
       - name: Validate LV2
         run: |
@@ -133,7 +137,7 @@ jobs:
            for t in *.tar.gz; do [ -e "$t" ] && tar -xzf "$t"; done)
           v=$(find "$RUNNER_TEMP/validators" -type f -name clap-validator -print -quit)
           chmod +x "$v"
-          "$v" validate --in-process out/FreEQ.clap
+          xvfb-run -a "$v" validate --in-process out/FreEQ.clap
 
       - name: Package tarball
         working-directory: src/FreEQ
@@ -141,7 +145,9 @@ jobs:
           set -euo pipefail
           out="$GITHUB_WORKSPACE/out"
           doc=stage/usr/share/doc/freeq
-          mkdir -p stage/usr/lib/vst3 stage/usr/lib/clap stage/usr/lib/lv2 "$doc" dist/release
+          mkdir -p stage/usr/lib/vst3 stage/usr/lib/clap stage/usr/lib/lv2 stage/usr/bin stage/usr/share/applications "$doc" dist/release
+          cp "$out/FreEQ" stage/usr/bin/
+          cp "$out"/*.desktop stage/usr/share/applications/
           cp -R "$out/FreEQ.vst3" stage/usr/lib/vst3/
           cp "$out/FreEQ.clap" stage/usr/lib/clap/
           cp -R "$out/FreEQ.lv2" stage/usr/lib/lv2/

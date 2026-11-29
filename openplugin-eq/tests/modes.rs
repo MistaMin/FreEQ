@@ -1,16 +1,22 @@
 //! Linear phase and Analog ZL still sit on the six-band EQ.
 
-use openplugin::prelude::{ChannelsMut, Plugin};
-use openplugin_eq::{pointer_down, EqPlugin, Gesture};
+mod common;
 
+use common::Rig;
+use openplugin::prelude::{ChannelsMut, Plugin};
+use openplugin_eq::params::PHASE_INDEX;
+use openplugin_eq::EqPlugin;
+
+/// Clicks the phase key in the editor. Returns the value the editor sent to its host.
 fn select_phase(plugin: &mut EqPlugin, mode: usize) {
-    // Centre of the phase button: they start at 780, sit 58 apart, and are 52 by 32 from y 536.
-    let x = 780.0 + mode as f32 * 58.0 + 26.0;
-    let y = 552.0;
-    let mut gesture = Gesture::default();
-    assert!(pointer_down(plugin, 980.0, 640.0, x, y, &mut gesture), "phase button {mode}");
-    let value = plugin.param("phase").unwrap();
+    let mut rig = Rig::new();
+    let (x, y) = Rig::key(rig.editor.control_bounds(PHASE_INDEX), mode, 3, true);
+    // Start somewhere else, so the click always has something to change.
+    rig.host_sets("phase", ((mode + 1) % 3) as f32);
+    rig.click(x, y);
+    let value = rig.param("phase");
     assert!((value - mode as f32).abs() < 0.01, "GUI set phase to {value}, wanted {mode}");
+    plugin.set_param("phase", value);
 }
 
 const SR: f32 = 48000.0;

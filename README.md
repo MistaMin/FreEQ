@@ -6,16 +6,19 @@
 
 A six-band equaliser written in Rust on the [OpenPlugin SDK](https://github.com/MistaMin/OpenPluginSDK). The face and the live spectrum are drawn with GoodLookin DRI.
 
-![FreEQ](shots/openplugin.png)
+![FreEQ](docs/images/editor.png)
 
 ## Features
 
+- **One editor in every format.** VST3, Audio Unit, AAX, CLAP, LV2 and the standalone app all open the same resizable window.
 - **Six bands.** Each is a peak, high pass, low pass, low shelf or high shelf, from 20 Hz to 20 kHz, with gain, frequency and Q.
-- **Types you can see.** The filter type is a symbol on a button. A click steps to the next type. Peaks and shelves flip when the band cuts.
-- **Three phase modes.** Minimum phase (no delay), linear phase (512 samples) and Analog ZL (no delay, closer to the analogue shape in the top octave). Linear phase and Analog ZL play a 1024-tap impulse through the SDK's `BlockConvolver`.
-- **Meters.** Stereo input and output meters with peak hold. The bar falls at 20 dB per second, and the hold marker waits 1.5 seconds. The input meter reads before the first band, the output meter after trim.
-- **Live spectrum.** A click on empty plot steps it between live, frozen and off. Off costs no FFT.
+- **A graph you work on.** Drag a node for frequency and gain, turn the wheel for Q, double-click to flatten. Each band draws its own curve in its colour, and the sum is in white.
+- **Analyser.** The input is a line and the output is a fill, so you see what the equaliser did. LIVE, FREEZE and OFF.
+- **Three phase modes.** Minimum phase (no delay), linear phase (512 samples) and Analog ZL (no delay, closer to the analogue shape in the top octave).
+- **Meters.** Stereo input and output meters with peak hold.
 - **Light on the CPU.** One minimum-phase instance uses about 0.01% of a core idle and 0.12% fully loaded. The linear-phase modes use about 0.17%. See [FREEQ.md](FREEQ.md).
+
+The [user manual](docs/USER_MANUAL.md) lists every control.
 
 ## Download
 
@@ -47,8 +50,8 @@ You need Rust and the OpenPlugin SDK checkout (it includes GoodLookin DRI) at th
 
 ```sh
 cargo build --release --manifest-path openplugin-eq/Cargo.toml --bin openplugin-eq   # the standalone window
-cargo test  --release --manifest-path openplugin-eq/Cargo.toml                       # 13 tests
-openplugin-eq/target/release/openplugin-eq --smoke                                   # draws a frame and exits 0
+cargo test  --release --manifest-path openplugin-eq/Cargo.toml                       # 17 tests
+openplugin-eq/target/release/openplugin-eq --smoke                                   # opens the window, draws and exits 0
 ```
 
 The plugin bundles come from the SDK's `scripts/build_plugin.sh` ([`docs/BUILD.md`](https://github.com/MistaMin/OpenPluginSDK/blob/main/docs/BUILD.md)), with `--ttl-bin lv2_ttl` for LV2 and `--au-subtype FrEQ --au-manufacturer MstM` to keep the Audio Unit's identity.
@@ -57,7 +60,8 @@ The plugin bundles come from the SDK's `scripts/build_plugin.sh` ([`docs/BUILD.m
 
 - [FREEQ.md](FREEQ.md): the filters, the test, the CPU numbers and the playback code.
 - [FreEQ-Report.pdf](FreEQ-Report.pdf): the 0.1.0 measurement report.
-- [shots/](shots/): editor pictures.
+- [docs/USER_MANUAL.md](docs/USER_MANUAL.md): the user manual.
+- [CHANGELOG.md](CHANGELOG.md): what changed in each version.
 
 ## License
 

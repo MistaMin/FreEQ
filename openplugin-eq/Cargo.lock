@@ -636,7 +636,6 @@ name = "openplugin-eq"
 version = "0.2.1"
 dependencies = [
  "cpal",
- "goodlookindri-shell",
  "openplugin",
  "openplugin-targets",
 ]

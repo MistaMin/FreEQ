@@ -30,22 +30,29 @@ pub struct MeterReading {
 }
 
 impl MeterReading {
-    const SILENT: Self = Self { level_db: METER_FLOOR_DB, hold_db: METER_FLOOR_DB };
+    pub const SILENT: Self = Self { level_db: METER_FLOOR_DB, hold_db: METER_FLOOR_DB };
 }
 
+/// The ballistics behind a [`MeterReading`]. The engine keeps four and the editor keeps four of
+/// its own, fed with the peaks the engine publishes, so a meter keeps falling when a host stops
+/// calling `process`.
 #[derive(Debug, Clone, Copy)]
-struct Meter {
+pub struct Meter {
     reading: MeterReading,
     hold_left: f32,
 }
 
 impl Meter {
-    const fn new() -> Self {
+    pub const fn new() -> Self {
         Self { reading: MeterReading::SILENT, hold_left: 0.0 }
     }
 
+    pub fn reading(&self) -> MeterReading {
+        self.reading
+    }
+
     /// `peak` is the largest absolute sample of a block that lasted `seconds`.
-    fn push(&mut self, peak: f32, seconds: f32) {
+    pub fn push(&mut self, peak: f32, seconds: f32) {
         let db = if peak < 1.0e-4 { METER_FLOOR_DB } else { (20.0 * peak.log10()).max(METER_FLOOR_DB) };
         let fall = METER_FALL_DB_PER_S * seconds;
         self.reading.level_db = db.max(self.reading.level_db - fall);
@@ -97,6 +104,8 @@ pub struct EqDsp {
     spectrum: [f32; SPECTRUM_BINS],
     input_meter: [Meter; 2],
     output_meter: [Meter; 2],
+    /// Largest absolute sample of the last block, per channel: input, then output.
+    block_peaks: [f32; 4],
     channels: Vec<Channel>,
 }
 
@@ -112,6 +121,7 @@ impl EqDsp {
             spectrum: [-100.0; SPECTRUM_BINS],
             input_meter: [Meter::new(); 2],
             output_meter: [Meter::new(); 2],
+            block_peaks: [0.0; 4],
             channels: Vec::new(),
         };
         dsp.apply_coeffs();
@@ -162,6 +172,11 @@ impl EqDsp {
         [self.output_meter[0].reading, self.output_meter[1].reading]
     }
 
+    /// Input left and right, then output left and right, of the last block.
+    pub fn block_peaks(&self) -> [f32; 4] {
+        self.block_peaks
+    }
+
     pub fn set_params(&mut self, values: &[f32; PARAM_COUNT]) {
         self.values = *values;
         self.apply_coeffs();
@@ -195,7 +210,9 @@ impl EqDsp {
         }
         let seconds = samples.len() as f32 / self.sample_rate;
         if channel < 2 {
-            self.input_meter[channel].push(block_peak(samples), seconds);
+            let peak = block_peak(samples);
+            self.block_peaks[channel] = peak;
+            self.input_meter[channel].push(peak, seconds);
         }
         if self.phase_mode == 0 {
             self.process_minimum(channel, samples);
@@ -241,6 +258,7 @@ impl EqDsp {
 
     fn push_output(&mut self, channel: usize, peak: f32, frames: usize) {
         if channel < 2 {
+            self.block_peaks[2 + channel] = peak;
             self.output_meter[channel].push(peak, frames as f32 / self.sample_rate);
         }
     }
@@ -269,6 +287,27 @@ impl EqDsp {
         };
         self.prepare_kernel();
     }
+}
+
+/// Samples of delay the linear-phase mode reports.
+pub const LINEAR_LATENCY: usize = FIR_LEN / 2;
+
+/// One band's magnitude in dB at each of `freqs`, written to `out`. The editor draws every band
+/// and their sum with it. `mode` is the phase parameter: Analog ZL designs at 16 times the rate,
+/// so its top octave differs from the other two.
+pub fn band_curve(values: &[f32; PARAM_COUNT], band: usize, sample_rate: f32, freqs: &[f32], out: &mut [f32]) {
+    let zl = values[PHASE_INDEX].round() as i32 == 2;
+    let rate = if zl { sample_rate * 16.0 } else { sample_rate };
+    let stage = stage_for_band(values, band, rate);
+    for (db, &hz) in out.iter_mut().zip(freqs) {
+        let (re, im) = stage_response(&stage, hz, rate);
+        *db = 20.0 * (re * re + im * im).sqrt().max(1.0e-8).log10();
+    }
+}
+
+/// Whether a band changes the sound: a peak or shelf at 0 dB does not.
+pub fn band_is_flat(values: &[f32; PARAM_COUNT], band: usize) -> bool {
+    !matches!(filter_kind(values[type_index(band)]), FilterType::HighPass | FilterType::LowPass) && values[gain_index(band)].abs() < 1.0e-3
 }
 
 fn configure_channel(channel: &mut Channel, values: &[f32; PARAM_COUNT], sr: f32) {

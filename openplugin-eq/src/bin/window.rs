@@ -1,26 +1,30 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Marcos Quirino Deida
-//! Standalone window for the OpenPlugin EQ.
+//! The standalone app: the plugin's own editor in a window, over a built-in test signal.
 //!
-//! The picture is a GoodLookin scene. The shell opens the Cocoa window and sends the mouse.
-//! The spectrum is `goodlookindri::spectrum`: the audio callback only pushes `SampleRing`,
-//! and the UI thread runs the FFT. A click on empty plot freezes the spectrum, the next
-//! click turns it off, and the one after that brings it back.
+//! The audio callback renders the signal through the equaliser. The editor is the one the
+//! plugin formats show, and its gestures set the engine's parameters.
 //!
-//! `openplugin-eq --smoke` draws for a moment and exits 0 when the frame is not blank.
+//! `openplugin-eq --smoke` opens the window, draws for a moment and exits 0 when the frame is
+//! not blank. `openplugin-eq --render FILE [WIDTH HEIGHT SCALE]` writes one frame as a PPM
+//! picture without opening a window.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, SampleRate, Stream};
-use goodlookindri_shell::{render_offscreen, run, App, Config, Event};
-use openplugin::dri::goodlookindri::scene::Scene;
-use openplugin::dri::goodlookindri::spectrum::SampleRing;
+use openplugin::core::editor::Gesture;
+use openplugin::core::{Editor, EditorHost};
+#[cfg(target_os = "macos")]
+use openplugin::dri::cocoa::run_window;
+#[cfg(windows)]
+use openplugin::dri::win32::run_window;
+#[cfg(target_os = "linux")]
+use openplugin::dri::x11::run_window;
 use openplugin::prelude::Plugin;
-use openplugin_eq::{paint, pointer_down, pointer_drag, spectrum_view, EqPlugin, Gesture, Spectrum};
-
-const WIDTH: f32 = 980.0;
-const HEIGHT: f32 = 640.0;
+use openplugin_eq::params::PARAMS;
+use openplugin_eq::{EqPlugin, FreEqEditor};
 
 struct Engine {
     plugin: EqPlugin,
@@ -33,15 +37,11 @@ impl Engine {
     fn new(sample_rate: f32) -> Self {
         let mut plugin = EqPlugin::new();
         plugin.prepare(sample_rate, 512, 2);
-        Self {
-            plugin,
-            left: vec![0.0; 512],
-            right: vec![0.0; 512],
-            phase: 0.0,
-        }
+        Self { plugin, left: vec![0.0; 512], right: vec![0.0; 512], phase: 0.0 }
     }
 
-    fn render_block(&mut self, frames: usize, ring: &SampleRing) {
+    /// The test signal, three tones and noise, through the equaliser.
+    fn render_block(&mut self, frames: usize) {
         if self.left.len() < frames {
             self.left.resize(frames, 0.0);
             self.right.resize(frames, 0.0);
@@ -56,75 +56,16 @@ impl Engine {
             self.right[index] = x;
         }
         self.plugin.process_stereo(&mut self.left[..frames], &mut self.right[..frames]);
-        ring.push(&[&self.left[..frames], &self.right[..frames]]);
     }
 }
 
-struct Face {
-    engine: Arc<Mutex<Engine>>,
-    ring: Arc<SampleRing>,
-    spectrum: Spectrum,
-    gesture: Gesture,
-    dragging: bool,
-    size: (f32, f32),
-    sample_rate: f64,
-    live: bool,
-    _stream: Option<Stream>,
+type Shared = Arc<Mutex<Engine>>;
+
+fn locked(engine: &Shared) -> std::sync::MutexGuard<'_, Engine> {
+    engine.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-impl Face {
-    fn pump(&mut self, dt: f32) {
-        let frames = ((self.sample_rate * dt as f64) as usize).clamp(64, 2048);
-        let mut engine = self.engine.lock().unwrap_or_else(|error| error.into_inner());
-        engine.render_block(frames, &self.ring);
-    }
-}
-
-impl App for Face {
-    fn event(&mut self, event: Event) -> bool {
-        match event {
-            Event::Tick { dt } => {
-                if !self.live {
-                    self.pump(dt);
-                }
-                self.spectrum.update(&self.ring, dt, self.sample_rate);
-                true
-            }
-            Event::MouseDown { x, y } => {
-                let (width, height) = self.size;
-                let mut engine = self.engine.lock().unwrap_or_else(|error| error.into_inner());
-                self.dragging = pointer_down(&mut engine.plugin, width, height, x, y, &mut self.gesture);
-                // Empty plot: live, then frozen, then off.
-                if self.gesture.on_plot() {
-                    self.spectrum.next_mode();
-                }
-                true
-            }
-            Event::MouseMove { x, y } => {
-                if !self.dragging {
-                    return false;
-                }
-                let (width, height) = self.size;
-                let mut engine = self.engine.lock().unwrap_or_else(|error| error.into_inner());
-                pointer_drag(&mut engine.plugin, width, height, x, y, &self.gesture);
-                true
-            }
-            Event::MouseUp { .. } => {
-                self.dragging = false;
-                true
-            }
-            Event::MouseWheel { .. } | Event::Key { .. } => false,
-        }
-    }
-
-    fn paint(&mut self, scene: &mut Scene, width: f32, height: f32) {
-        self.size = (width, height);
-        let engine = self.engine.lock().unwrap_or_else(|error| error.into_inner());
-        paint(&engine.plugin, scene, width, height, Some(&mut self.spectrum));
-    }
-}
-
-fn open_output(engine: Arc<Mutex<Engine>>, ring: Arc<SampleRing>) -> Option<(Stream, f64)> {
+fn open_output(engine: Shared) -> Option<Stream> {
     let host = cpal::default_host();
     let device = host.default_output_device()?;
     let range = device.supported_output_configs().ok()?.find(|config| {
@@ -135,28 +76,16 @@ fn open_output(engine: Arc<Mutex<Engine>>, ring: Arc<SampleRing>) -> Option<(Str
     })?;
     let config: cpal::StreamConfig = range.with_sample_rate(SampleRate(48000)).into();
     let channels = config.channels as usize;
-    {
-        let mut engine = engine.lock().unwrap_or_else(|error| error.into_inner());
-        engine.plugin.prepare(48000.0, 512, channels.max(2));
-    }
-    let engine_for_audio = engine.clone();
     let stream = device
         .build_output_stream(
             &config,
             move |data: &mut [f32], _| {
                 let frames = data.len() / channels.max(1);
-                if frames == 0 {
-                    return;
-                }
-                let mut engine = engine_for_audio.lock().unwrap_or_else(|error| error.into_inner());
-                engine.render_block(frames, &ring);
+                let mut engine = locked(&engine);
+                engine.render_block(frames);
                 for index in 0..frames {
-                    if channels == 1 {
-                        data[index] = engine.left[index];
-                    } else {
-                        data[index * channels] = engine.left[index];
-                        data[index * channels + 1] = engine.right[index];
-                    }
+                    data[index * channels] = engine.left[index];
+                    data[index * channels + 1] = engine.right[index];
                 }
             },
             |error| eprintln!("audio {error}"),
@@ -164,32 +93,48 @@ fn open_output(engine: Arc<Mutex<Engine>>, ring: Arc<SampleRing>) -> Option<(Str
         )
         .ok()?;
     stream.play().ok()?;
-    Some((stream, 48000.0))
+    Some(stream)
 }
 
-fn face(sample_rate: f64, live: bool) -> Face {
-    let ring = Arc::new(SampleRing::new());
-    let engine = Arc::new(Mutex::new(Engine::new(sample_rate as f32)));
-    Face {
-        engine,
-        ring,
-        spectrum: spectrum_view(),
-        gesture: Gesture::default(),
-        dragging: false,
-        size: (WIDTH, HEIGHT),
-        sample_rate,
-        live,
-        _stream: None,
+/// The plugin's editor, bound to `engine`: its gestures set the engine's parameters.
+fn editor_for(engine: &Shared) -> FreEqEditor {
+    let sink = engine.clone();
+    let host = EditorHost::new(move |gesture| {
+        if let Gesture::Perform(index, value) = gesture {
+            if let Some(info) = PARAMS.get(index as usize) {
+                locked(&sink).plugin.set_param(info.id, value);
+            }
+        }
+    });
+    let mut editor = FreEqEditor::new(host);
+    editor.bind(Some(locked(engine).plugin.shared()));
+    editor
+}
+
+/// Half a second of audio and ticks, so the meters and the analyser have something to show.
+fn warm(engine: &Shared, editor: &mut dyn Editor) {
+    for _ in 0..15 {
+        locked(engine).render_block(1600);
+        editor.tick(1.0 / 30.0);
     }
 }
 
-fn render_ppm(path: &str, width: u32, height: u32) -> i32 {
-    let mut app = face(48000.0, false);
-    for _ in 0..45 {
-        app.event(Event::Tick { dt: 1.0 / 30.0 });
-    }
-    let frame = render_offscreen(&mut app, width, height, 1.0);
-    match std::fs::write(path, frame.to_ppm()) {
+fn colours(pixels: &[u32]) -> usize {
+    let mut seen: Vec<u32> = pixels.iter().step_by(7).copied().collect();
+    seen.sort_unstable();
+    seen.dedup();
+    seen.len()
+}
+
+fn render_ppm(path: &str, width: u32, height: u32, scale: f32) -> i32 {
+    let engine = Arc::new(Mutex::new(Engine::new(48000.0)));
+    let mut editor = editor_for(&engine);
+    editor.resize(width, height);
+    warm(&engine, &mut editor);
+    let frame = editor.render(scale);
+    let mut bytes = format!("P6\n{} {}\n255\n", frame.width, frame.height).into_bytes();
+    bytes.extend(frame.pixels.iter().flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]));
+    match std::fs::write(path, bytes) {
         Ok(()) => {
             println!("wrote {path} ({}x{})", frame.width, frame.height);
             0
@@ -205,40 +150,37 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--render") {
         let path = args.get(1).map(String::as_str).unwrap_or("openplugin-eq.ppm");
-        let width = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(WIDTH as u32);
-        let height = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(HEIGHT as u32);
-        std::process::exit(render_ppm(path, width, height));
+        let number = |index: usize| args.get(index).and_then(|text| text.parse::<f32>().ok());
+        let (width, height) = (number(2).unwrap_or(980.0), number(3).unwrap_or(640.0));
+        std::process::exit(render_ppm(path, width as u32, height as u32, number(4).unwrap_or(1.0)));
     }
     let smoke = args.iter().any(|arg| arg == "--smoke");
-    let ring = Arc::new(SampleRing::new());
     let engine = Arc::new(Mutex::new(Engine::new(48000.0)));
-    let opened = open_output(engine.clone(), ring.clone());
-    let (stream, sample_rate, live) = match opened {
-        Some((stream, rate)) => (Some(stream), rate, true),
-        None => {
-            eprintln!("no 48 kHz output; drawing the FFT from a local tone");
-            (None, 48000.0, false)
+    let stream = open_output(engine.clone());
+    let live = stream.is_some();
+    if !live {
+        eprintln!("no 48 kHz output; the signal runs without sound");
+    }
+    let editor = editor_for(&engine);
+    let mut ticks = 0;
+    // Called before every tick of the window.
+    let poll = Box::new(move |editor: &mut dyn Editor| {
+        if !live {
+            locked(&engine).render_block(1600);
         }
-    };
-    let face = Face {
-        engine,
-        ring,
-        spectrum: spectrum_view(),
-        gesture: Gesture::default(),
-        dragging: false,
-        size: (WIDTH, HEIGHT),
-        sample_rate,
-        live,
-        _stream: stream,
-    };
-    let code = run(
-        Config {
-            title: "FreEQ".into(),
-            width: WIDTH as u32,
-            height: HEIGHT as u32,
-            smoke_ms: if smoke { Some(800) } else { None },
-        },
-        Box::new(face),
-    );
+        ticks += 1;
+        if smoke && ticks == 20 {
+            let frame = editor.render(1.0);
+            let (width, height, seen) = (frame.width, frame.height, colours(frame.pixels));
+            if seen >= 64 {
+                println!("smoke ok ticks={ticks} size={width}x{height} colours={seen}");
+                std::process::exit(0);
+            }
+            eprintln!("smoke failed: the frame has {seen} colours");
+            std::process::exit(1);
+        }
+    });
+    let code = run_window("FreEQ", Box::new(editor), Some(poll));
+    drop(stream);
     std::process::exit(code);
 }
