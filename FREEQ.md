@@ -6,6 +6,14 @@ FreEQ is one six-band equaliser built twice. The Rust realisation is in [MistaMi
 
 This page is the measurement record: the filters, the test, the numbers after that convolver, and the playback code.
 
+## FreEQ 0.2.1
+
+- The editor is an OpenPlugin SDK `Editor`, so every plugin format and the standalone app open the same window. 0.2.0 showed it in the standalone app only.
+- The state is declared as parameters only. In REAPER 7.80 the VST3, CLAP, Audio Unit and LV2 builds restored every value after save and reopen.
+- LV2 lists all 26 parameters as control ports.
+- One frame of the editor, measured in process with the analyser and meters moving: 3.3 ms at 1x and 11.3 ms at 2x (980 by 640 points, 29 November 2026, load average 12). With the analyser off: 0.3 ms and 1.1 ms. An editor with no signal and no input repaints nothing.
+- The engine fills the analyser's buffers only while an editor is open, so the CPU figures below still hold with the editor closed. They were not measured again for 0.2.1.
+
 ## FreEQ 0.2.0
 
 What changed since 0.1.0:

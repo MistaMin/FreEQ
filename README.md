@@ -22,27 +22,22 @@ The [user manual](docs/USER_MANUAL.md) lists every control.
 
 ## Download
 
-Get the installer from the [latest release](https://github.com/MistaMin/FreEQ/releases/latest). It is signed with a Developer ID and notarized by Apple.
+Get the installers from the [latest release](https://github.com/MistaMin/FreEQ/releases/latest).
 
-| Format | Installs to |
-|---|---|
-| VST3 | `/Library/Audio/Plug-Ins/VST3` |
-| Audio Unit | `/Library/Audio/Plug-Ins/Components` |
-| AAX | `/Library/Application Support/Avid/Audio/Plug-Ins` |
-| CLAP | `/Library/Audio/Plug-Ins/CLAP` |
-| LV2 | `/Library/Audio/Plug-Ins/LV2` |
-| Standalone | `/Applications` |
+| Platform | File | Formats |
+|---|---|---|
+| macOS 11 or later, Apple silicon and Intel | `.pkg`, signed and notarized | VST3, Audio Unit, AAX, CLAP, LV2, standalone |
+| Windows 10 or later, x64 | `setup.exe`, not code-signed | VST3, CLAP, LV2, standalone |
+| Linux x86_64, glibc 2.35 or later | `.tar.gz` | VST3, CLAP, LV2, standalone |
 
-The installer lets you choose which formats to install. The binaries are arm64 and need macOS 11 or later.
+The macOS and Windows installers let you choose the formats. On Linux, unpack the archive over `/`, or copy the folders under `usr/lib` to `~/.vst3`, `~/.clap` and `~/.lv2`.
 
-## Limits of 0.2.0
+## Limits of 0.2.1
 
-- The FreEQ editor is in the **standalone app**. The plugin formats show the host's own parameter controls.
-- The **LV2** build has audio ports only, so a host cannot reach the parameters.
-- In REAPER, the **VST3** build did not restore Bands 1 to 5 after save and reopen, and the **CLAP** build restored most band values to defaults. The Audio Unit restored all values.
-- The **AAX** build passes five of six AAX Validator tests (no page table) and has not been tried in Pro Tools.
-
-These come from the OpenPlugin SDK's format shells, not from FreEQ's DSP. [FREEQ.md](FREEQ.md) has the details.
+- The **AAX** build has no page table, so it fails that one AAX Validator test, and it has not been tried in Pro Tools.
+- The **Windows** and **Linux** builds pass their tests and format validators on the build machines. They have not been tried in a DAW.
+- The Windows installer is **not code-signed**, so Windows asks before running it.
+- The standalone app plays a built-in test signal. It has no audio input.
 
 ## Build
 
