@@ -13,13 +13,14 @@ fn seeds() -> u64 {
     std::env::var("OPENPLUGIN_SOAK_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(24)
 }
 
-/// Everything passes but the one allocation `tests/conformance.rs` explains: a parameter change in
-/// a FIR mode gives the SDK's convolver a new impulse.
+/// Everything passes but the one allocation `tests/conformance.rs` explains: the block after a
+/// parameter change in a FIR mode gives the SDK's convolver a new impulse.
 fn assert_conforms(report: &Report, what: &str) {
     let failed = report.failed_checks();
     assert!(failed.iter().all(|check| *check == Check::NoAlloc), "{what}:\n{report}");
     if let Some(failure) = &report.result(Check::NoAlloc).first_failure {
-        assert!(failure.message.starts_with("set_param made 1 allocations"), "{what}: {}", failure.message);
+        let one_in_a_block = failure.message.starts_with("process") && failure.message.contains(" made 1 allocations");
+        assert!(one_in_a_block, "{what}: {}", failure.message);
     }
 }
 

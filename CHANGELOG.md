@@ -9,7 +9,9 @@
 - The number above the meters holds the highest peak until you click the meters.
 - The analyser has LIVE, FREEZE and OFF keys. A click on the graph no longer changes it.
 - The plugin reports how long its filters ring, so a host does not cut the tail.
-- Minimum phase no longer builds an impulse on every parameter change.
+- Minimum phase is about 2.7 times lighter than in 0.2.0 with all six bands in use, and no longer builds an impulse on every parameter change.
+- A change of frequency, gain or Q glides to its new value, so automation does not step.
+- The drawn curve is computed in 64 bits. At 40 Hz it was a thirtieth of a decibel off.
 - The AAX build has fixed IDs and a page table. A Pro Tools session saved with 0.2.0 will not find it.
 - The vendor shown by hosts is OpenGrid.
 - Ported to the current OpenPlugin SDK.

@@ -13,10 +13,11 @@ openplugin::testing::install_allocator!();
 /// and +24 dB of autogain is +156 dB.
 const MAX_OUTPUT: f32 = 6.4e7;
 
-/// One exception, with its reason. In linear phase and Analog ZL a parameter change gives the
-/// SDK's `BlockConvolver` a new impulse through `set_kernel`, and that call makes one allocation
-/// (its documentation says it allocates). The fix belongs in the SDK. Everything else has to
-/// pass, and `the_audio_path_allocates_only_there` pins the exception to that one call.
+/// One exception, with its reason. In linear phase and Analog ZL a parameter change needs a new
+/// impulse. It is built once, at the start of the next block, and handed to the SDK's
+/// `BlockConvolver` through `set_kernel`, which makes one allocation (its documentation says it
+/// allocates). The fix belongs in the SDK. Everything else has to pass, and
+/// `the_audio_path_allocates_only_there` pins the exception to that one block.
 #[test]
 fn conforms() {
     let mut options = if cfg!(debug_assertions) { Options::quick() } else { Options::default() };
@@ -28,7 +29,9 @@ fn conforms() {
     let failed = report.failed_checks();
     assert!(failed.iter().all(|check| *check == Check::NoAlloc), "failed: {failed:?}");
     if let Some(failure) = &report.result(Check::NoAlloc).first_failure {
-        assert!(failure.message.starts_with("set_param made 1 allocations"), "an allocation elsewhere: {}", failure.message);
+        // `process` or `process_buses`: both are the block.
+        let one_in_a_block = failure.message.starts_with("process") && failure.message.contains(" made 1 allocations");
+        assert!(one_in_a_block, "an allocation elsewhere: {}", failure.message);
     }
 }
 
@@ -42,17 +45,25 @@ fn the_audio_path_allocates_only_there() {
         plugin.set_param("delta", 1.0);
         let mut left = [0.1f32; 512];
         let mut right = [0.1f32; 512];
-        let (_, process) = measure(|| {
-            for _ in 0..8 {
-                plugin.process(&mut [&mut left[..], &mut right[..]], 512);
-            }
-        });
-        assert_eq!((process.allocs, process.frees), (0, 0), "process, phase mode {mode}");
-        for (index, info) in PARAMS.iter().enumerate().filter(|(index, _)| *index != PHASE_INDEX) {
+        let mut blocks = |plugin: &mut EqPlugin, count: usize| {
+            measure(|| {
+                for _ in 0..count {
+                    plugin.process(&mut [&mut left[..], &mut right[..]], 512);
+                }
+            })
+            .1
+            .allocs
+        };
+        // The first block of a FIR mode takes the new impulse.
+        let _ = blocks(&mut plugin, 1);
+        assert_eq!(blocks(&mut plugin, 8), 0, "steady processing, phase mode {mode}");
+        for info in PARAMS.iter().enumerate().filter(|(index, _)| *index != PHASE_INDEX).map(|(_, info)| info) {
             let value = info.from_normalized(0.7);
             let (_, set) = measure(|| plugin.set_param(info.id, value));
-            let allowed = if mode == 0 { 0 } else { 1 };
-            assert!(set.allocs <= allowed, "set_param {} in phase mode {mode}: {} allocations", PARAMS[index].id, set.allocs);
+            assert_eq!((set.allocs, set.frees), (0, 0), "set_param {} in phase mode {mode}", info.id);
+            let first = blocks(&mut plugin, 1);
+            assert!(first <= u64::from(mode != 0), "the block after {} in phase mode {mode}: {first} allocations", info.id);
+            assert_eq!(blocks(&mut plugin, 4), 0, "the blocks after that, phase mode {mode}");
         }
     }
 }

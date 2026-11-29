@@ -6,6 +6,7 @@ mod common;
 
 use common::{middle, Rig};
 use openplugin::core::Editor;
+use openplugin::prelude::Plugin;
 use openplugin_eq::dsp::{METER_FALL_DB_PER_S, METER_FLOOR_DB, METER_HOLD_S};
 
 const TICK: f32 = 1.0 / 30.0;
@@ -16,6 +17,8 @@ fn flat(sample_rate: f32) -> Rig {
         rig.host_sets(&format!("b{band}_type"), 0.0);
         rig.host_sets(&format!("b{band}_gain"), 0.0);
     }
+    // A host resets before it plays. Without it the bands would still be gliding to flat.
+    rig.plugin.borrow_mut().reset();
     rig
 }
 

@@ -33,6 +33,8 @@ Bands 1 to 6 each have the same four controls.
 | Autogain | Off, On | Off |
 | Delta | Off, On | Off |
 
+A new frequency, gain or Q is reached in about a twentieth of a second, without a step. A new filter type takes effect at once.
+
 ## Defaults
 
 | Band | Type | Frequency | Gain | Q |

@@ -15,15 +15,18 @@ This page is the measurement record: the filters, the test, the numbers after th
 - Autogain is the SDK's `LoudnessMatch` and Delta is its `Delta`. With every band flat Delta leaves -275 dB in minimum phase and -138 dB in the two FIR modes. With a +12 dB shelf and a +9 dB bell on noise, the output was 4.9 LU louder without Autogain and 0.05 LU quieter with it.
 - The plugin reports its tail: the time for the minimum-phase bands to ring down by 120 dB, or 1024 samples in the FIR modes.
 - The engine fills the analyser's buffers only while an editor is open.
-- One equaliser, percent of realtime, measured on 29 November 2026 (load average 8 to 10, Autogain and Delta off):
+- One equaliser, percent of realtime at 48 kHz with 512-sample blocks, measured on 29 November 2026 (load average about 10, Autogain and Delta off):
 
 | DSP | idle | one band | full | 0.2.0 figure (idle, one band, full) |
 | --- | ---: | ---: | ---: | --- |
-| Minimum | 0.002 | 0.089 | 0.252 | 0.014, 0.080, 0.118 |
-| Linear | 0.185 | 0.185 | 0.186 | 0.170 |
-| Analog ZL | 0.170 | 0.170 | 0.170 | 0.171 |
+| Minimum | 0.003 | 0.021 | 0.043 | 0.014, 0.080, 0.118 |
+| Linear | 0.181 | 0.181 | 0.181 | 0.170 |
+| Analog ZL | 0.167 | 0.167 | 0.167 | 0.171 |
 
-  Minimum phase with every band in use costs about twice what it did. The SDK's biquad now keeps its state in 64 bits, drops non-finite samples and flushes denormals on every sample. Idle costs less because a flat equaliser now skips its bands. The figures in the tables further down are still those of 0.1.0.
+- Minimum phase is six state-variable sections with 64-bit state. Both channels go through all six in one loop, as the two lanes of a vector, and each section is written so that the path from input to output is one multiply and one add. Six bands on a stereo frame take 8.0 ns, the same as the SDK's 32-bit four-lane biquad bank split three and three, and half the SDK bank with six sections in a row. A flat equaliser skips the loop.
+- Frequency, gain and Q glide to a new value with a time constant of 12 ms, in steps of 32 samples. A band that has arrived costs nothing extra. A new filter type takes effect at once.
+- **The two FIR modes cost more at small buffers.** The convolver does one 2048-point transform pair per call and channel, whatever the call's length. Per stereo frame that is 33 ns at 512 samples and 256 ns at 64 samples: 0.16 % and 1.2 % of a core. The SDK's partitioned convolver is flat at 49 ns (0.24 %), so it would be lighter below about 340 samples and heavier above. It is not used yet: its impulse has to be built off the audio thread.
+- The figures in the tables further down are still those of 0.1.0.
 
 ## FreEQ 0.2.0
 

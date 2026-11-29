@@ -220,3 +220,105 @@ fn the_tail_covers_the_ring_of_the_filters() {
     plugin.set_param("phase", 1.0);
     assert_eq!(plugin.tail(), Tail::Finite(1024), "linear phase rings for the length of its impulse");
 }
+
+/// The level of a steady sine through `plugin`, in dB against its input, after it has settled.
+fn sine_gain_db(plugin: &mut EqPlugin, hz: f32) -> f32 {
+    plugin.reset();
+    let mut clock = 0usize;
+    let mut out = Vec::new();
+    for _ in 0..40 {
+        let block: Vec<f32> = (0..512).map(|i| ((clock + i) as f32 * std::f32::consts::TAU * hz / SR).sin() * 0.1).collect();
+        clock += 512;
+        let mut io = vec![block.clone(), block];
+        plugin.process(&mut ChannelsMut::new(&mut io), 512);
+        out.extend(&io[0]);
+    }
+    rms_db(&out[out.len() / 2..]) - rms_db(&[0.1 * std::f32::consts::FRAC_1_SQRT_2; 16])
+}
+
+#[test]
+fn the_bands_sound_like_the_curve_the_editor_draws() {
+    // Every filter type, a boost and a cut, a narrow and a wide Q, checked at five frequencies.
+    let freqs = [60.0, 400.0, 1000.0, 2500.0, 9000.0];
+    let mut worst = 0.0f32;
+    for kind in 0..5 {
+        for (gain, q) in [(9.0, 0.5), (-12.0, 3.0), (4.0, 1.0)] {
+            let mut plugin = flat();
+            plugin.set_param("b3_type", kind as f32);
+            plugin.set_param("b3_freq", 1000.0);
+            plugin.set_param("b3_gain", gain);
+            plugin.set_param("b3_q", q);
+            let mut drawn = [0.0f32; 5];
+            openplugin_eq::dsp::band_curve(plugin.values(), 2, SR, &freqs, &mut drawn);
+            for (hz, expected) in freqs.into_iter().zip(drawn) {
+                let heard = sine_gain_db(&mut plugin, hz);
+                // Far down a pass filter's slope the level is too low to measure this way.
+                if expected > -40.0 {
+                    worst = worst.max((heard - expected).abs());
+                    assert!((heard - expected).abs() < 0.05, "type {kind}, {gain} dB, Q {q} at {hz} Hz: heard {heard:.3}, drawn {expected:.3}");
+                }
+            }
+        }
+    }
+    println!("PROBE case=response_match worst_db={worst:.4}");
+}
+
+#[test]
+fn a_parameter_change_glides_and_arrives() {
+    let tone = |clock: usize| (clock as f32 * std::f32::consts::TAU * 1000.0 / SR).sin() * 0.1;
+    let mut plugin = flat();
+    plugin.set_param("b3_freq", 1000.0);
+    plugin.reset();
+    let mut clock = 0usize;
+    let mut run = |plugin: &mut EqPlugin, blocks: usize| {
+        let mut out = Vec::new();
+        for _ in 0..blocks {
+            let block: Vec<f32> = (0..64).map(|i| tone(clock + i)).collect();
+            clock += 64;
+            let mut io = vec![block.clone(), block];
+            plugin.process(&mut ChannelsMut::new(&mut io), 64);
+            out.extend(&io[0]);
+        }
+        out
+    };
+    let _ = run(&mut plugin, 100);
+    // +18 dB in one step: almost eight times the amplitude.
+    plugin.set_param("b3_gain", 18.0);
+    let glide = run(&mut plugin, 300);
+    let peak_of = |samples: &[f32]| samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+    // The level rises in steps of one cycle at most a few percent apart, never in one jump.
+    let cycles: Vec<f32> = glide.chunks(48).map(peak_of).collect();
+    let largest_step = cycles.windows(2).map(|pair| pair[1] / pair[0].max(1.0e-6)).fold(0.0f32, f32::max);
+    println!("PROBE case=glide largest_step_per_cycle={largest_step:.3} first_cycle={:.3} last_cycle={:.3}", cycles[0], cycles[cycles.len() - 1]);
+    assert!(cycles[0] < 0.2, "the first cycle is still near the old level: {}", cycles[0]);
+    assert!(largest_step < 1.25, "the level rose by a factor of {largest_step} within one cycle");
+    assert!(cycles.windows(2).all(|pair| pair[1] >= pair[0] * 0.999), "the glide only rises");
+    // It arrives: the end is the level of +18 dB, and it is where a fresh plugin with that gain is.
+    let arrived = peak_of(&glide[glide.len() - 480..]);
+    assert!((20.0 * (arrived / 0.1).log10() - 18.0).abs() < 0.05, "arrived at {arrived}");
+    // After it has arrived nothing moves: the same input gives the same output, block after block.
+    let (a, b) = (peak_of(&run(&mut plugin, 15)), peak_of(&run(&mut plugin, 15)));
+    assert!((a / b - 1.0).abs() < 1.0e-4, "still moving: {a} then {b}");
+}
+
+#[test]
+fn a_swept_band_stays_finite_and_bounded() {
+    // The fastest automation a host can send: a new frequency, gain and Q every 16 samples.
+    let mut plugin = flat();
+    let mut noise = Noise::new();
+    let mut peak = 0.0f32;
+    for step in 0..6000 {
+        let t = step as f32 / 6000.0;
+        plugin.set_param("b3_freq", 20.0 * 1000.0f32.powf((t * 37.0).fract()));
+        plugin.set_param("b3_gain", 18.0 * (t * 91.0).sin());
+        plugin.set_param("b3_q", 0.2 + 7.8 * (t * 53.0).fract());
+        plugin.set_param("b1_type", (step / 500 % 5) as f32);
+        let block: Vec<f32> = (0..16).map(|_| noise.next()).collect();
+        let mut io = vec![block.clone(), block];
+        plugin.process(&mut ChannelsMut::new(&mut io), 16);
+        assert!(io[0].iter().all(|s| s.is_finite()));
+        peak = io[0].iter().fold(peak, |p: f32, s: &f32| p.max(s.abs()));
+    }
+    // The noise peaks near 0.5. Eighteen decibels of resonant boost stay well under this.
+    assert!(peak < 12.0, "the sweep reached {peak}");
+}

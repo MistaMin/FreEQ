@@ -15,6 +15,8 @@ fn flat_plugin() -> EqPlugin {
         plugin.set_param(&format!("b{band}_type"), 0.0);
         plugin.set_param(&format!("b{band}_gain"), 0.0);
     }
+    // A host resets before it plays. Without it the bands would still be gliding to flat.
+    plugin.reset();
     plugin
 }
 
