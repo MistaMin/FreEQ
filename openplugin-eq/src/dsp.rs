@@ -77,6 +77,16 @@ impl Meter {
     }
 }
 
+/// Writes zero over every sample that is not a number or too small to hear (a denormal). Neither
+/// may reach a filter's state, and arithmetic on denormals is several times slower. One compare
+/// and select per sample, no branch.
+fn clean(samples: &mut [f32]) {
+    for sample in samples.iter_mut() {
+        let size = sample.abs();
+        *sample = if (1.0e-30..f32::INFINITY).contains(&size) { *sample } else { 0.0 };
+    }
+}
+
 fn block_peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()))
 }
@@ -535,6 +545,7 @@ impl EqDsp {
         let matching = self.autogain || self.loudness.gain_db() != 0.0;
         for (channel, samples) in io.iter_mut().take(channels).enumerate() {
             let samples = &mut samples[offset..offset + count];
+            clean(samples);
             if channel < 2 {
                 let peak = block_peak(samples);
                 self.block_peaks[channel] = self.block_peaks[channel].max(peak);
@@ -545,9 +556,6 @@ impl EqDsp {
             }
             if self.phase_mode != 0 {
                 self.convolver.process(channel, samples);
-            } else if self.active.contains(&true) && samples.iter().fold(0u32, |bad, sample| bad | u32::from(!sample.is_finite())) != 0 {
-                // A sample that is not a number must not reach a band's state: it is played as silence.
-                samples.iter_mut().filter(|sample| !sample.is_finite()).for_each(|sample| *sample = 0.0);
             }
         }
         if self.phase_mode == 0 {
@@ -579,16 +587,17 @@ impl EqDsp {
         for (channel, samples) in io.iter_mut().take(channels).enumerate() {
             let samples = &mut samples[offset..offset + count];
             let mut peak = 0.0f32;
-            // A value too small to hear is written as zero, so no denormal leaves the plugin.
+            // A value too small to hear is taken as zero before the multiply, so no denormal is
+            // computed with and none leaves the plugin. The gain is never under -48 dB.
             let quiet = |y: f32| if y.abs() < 1.0e-30 { 0.0 } else { y };
             if step == 0.0 {
                 for sample in samples.iter_mut() {
-                    *sample = quiet(*sample * from);
+                    *sample = quiet(*sample) * from;
                     peak = peak.max(sample.abs());
                 }
             } else {
                 for (index, sample) in samples.iter_mut().enumerate() {
-                    *sample = quiet(*sample * (from + step * (index + 1) as f32));
+                    *sample = quiet(*sample) * (from + step * (index + 1) as f32);
                     peak = peak.max(sample.abs());
                 }
             }
