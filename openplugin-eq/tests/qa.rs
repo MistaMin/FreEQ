@@ -47,8 +47,11 @@ fn every_parameter_has_a_control_on_the_editor() {
     }
 }
 
-/// Every piece of text the editor draws: its box in points, its size and its words.
-fn texts(rig: &mut Rig) -> Vec<((f32, f32, f32, f32), f32, String)> {
+/// A box in points (x, y, width, height), a text size and the words.
+type Label = ((f32, f32, f32, f32), f32, String);
+
+/// Every piece of text the editor draws.
+fn texts(rig: &mut Rig) -> Vec<Label> {
     rig.editor
         .scene()
         .cmds
@@ -111,12 +114,12 @@ fn text_is_whole_apart_and_readable() {
                 }
             }
             // A value and its name share a box: the value must stay inside its own box.
-            for param in 0..PARAMS.len() {
+            for (param, info) in PARAMS.iter().enumerate() {
                 let (bx, _, bw, _) = rig.editor.control_bounds(param);
                 let (cx, cy) = middle(rig.editor.control_bounds(param));
                 for ((x, y, w, h), _, text) in all.iter().filter(|((x, y, w, h), _, _)| *x <= cx + bw * 0.5 && x + w >= cx - bw * 0.5 && *y <= cy && y + h >= cy) {
                     let _ = (y, h);
-                    assert!(*x >= bx && x + w <= bx + bw, "'{text}' is wider than the control of {} at {width}x{height}", PARAMS[param].id);
+                    assert!(*x >= bx && x + w <= bx + bw, "'{text}' is wider than the control of {} at {width}x{height}", info.id);
                 }
             }
         }

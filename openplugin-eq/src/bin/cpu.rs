@@ -195,7 +195,8 @@ fn main() {
         return;
     }
     let dsps = [("mp", 0.0_f32), ("lp", 1.0), ("zl", 2.0)];
-    let loads: [(&str, fn(&mut EqPlugin)); 3] = [("idle", unity), ("one", one), ("full", full)];
+    type Load = fn(&mut EqPlugin);
+    let loads: [(&str, Load); 3] = [("idle", unity), ("one", one), ("full", full)];
     for (dsp_name, dsp_value) in dsps {
         for (load_name, load) in loads {
             let case = format!("{dsp_name}_{load_name}");

@@ -41,12 +41,11 @@ fn level_db(plugin: &mut EqPlugin, hz: f32) -> f64 {
     let mut phase = 0.0_f32;
     let step = hz / SR;
     while counted < 8192 {
-        for i in 0..512 {
+        for sample in io[0].iter_mut() {
             phase = (phase + step) % 1.0;
-            let sample = (phase * std::f32::consts::TAU).sin() * PEAK;
-            io[0][i] = sample;
-            io[1][i] = sample;
+            *sample = (phase * std::f32::consts::TAU).sin() * PEAK;
         }
+        io[1] = io[0].clone();
         plugin.process(&mut ChannelsMut::new(&mut io), 512);
         for &sample in &io[0] {
             if produced >= 8192 && counted < 8192 {

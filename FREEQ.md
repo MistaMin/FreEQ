@@ -14,7 +14,16 @@ This page is the measurement record: the filters, the test, the numbers after th
 - One frame of the editor, measured in process with the analyser and meters moving: 3.3 ms at 1x and 11.3 ms at 2x (980 by 640 points, 29 November 2026, load average 12). With the analyser off: 0.3 ms and 1.1 ms. An editor with no signal and no input repaints nothing.
 - Autogain is the SDK's `LoudnessMatch` and Delta is its `Delta`. With every band flat Delta leaves -275 dB in minimum phase and -138 dB in the two FIR modes. With a +12 dB shelf and a +9 dB bell on noise, the output was 4.9 LU louder without Autogain and 0.05 LU quieter with it.
 - The plugin reports its tail: the time for the minimum-phase bands to ring down by 120 dB, or 1024 samples in the FIR modes.
-- The engine fills the analyser's buffers only while an editor is open, so the CPU figures below still hold with the editor closed. They were not measured again for 0.2.1.
+- The engine fills the analyser's buffers only while an editor is open.
+- One equaliser, percent of realtime, measured on 29 November 2026 (load average 8 to 10, Autogain and Delta off):
+
+| DSP | idle | one band | full | 0.2.0 figure (idle, one band, full) |
+| --- | ---: | ---: | ---: | --- |
+| Minimum | 0.002 | 0.089 | 0.252 | 0.014, 0.080, 0.118 |
+| Linear | 0.185 | 0.185 | 0.186 | 0.170 |
+| Analog ZL | 0.170 | 0.170 | 0.170 | 0.171 |
+
+  Minimum phase with every band in use costs about twice what it did. The SDK's biquad now keeps its state in 64 bits, drops non-finite samples and flushes denormals on every sample. Idle costs less because a flat equaliser now skips its bands. The figures in the tables further down are still those of 0.1.0.
 
 ## FreEQ 0.2.0
 

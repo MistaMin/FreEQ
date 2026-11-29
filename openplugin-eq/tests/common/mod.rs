@@ -56,11 +56,11 @@ impl Rig {
     pub fn feed(&mut self, step: f32) {
         let mut io = vec![vec![0.0_f32; 512]; 2];
         for _ in 0..8 {
-            for i in 0..512 {
+            for sample in io[0].iter_mut() {
                 self.clock += 1;
-                io[0][i] = (self.clock as f32 * step).sin() * 0.25;
-                io[1][i] = io[0][i];
+                *sample = (self.clock as f32 * step).sin() * 0.25;
             }
+            io[1] = io[0].clone();
             self.plugin.borrow_mut().process(&mut ChannelsMut::new(&mut io), 512);
         }
         self.editor.tick(1.0 / 30.0);
@@ -70,9 +70,10 @@ impl Rig {
     pub fn feed_with(&mut self, blocks: usize, dt: f32, signal: impl Fn(usize) -> (f32, f32)) {
         let mut io = vec![vec![0.0_f32; 512]; 2];
         for _ in 0..blocks {
-            for i in 0..512 {
+            let (left, right) = io.split_at_mut(1);
+            for (l, r) in left[0].iter_mut().zip(right[0].iter_mut()) {
                 self.clock += 1;
-                (io[0][i], io[1][i]) = signal(self.clock);
+                (*l, *r) = signal(self.clock);
             }
             self.plugin.borrow_mut().process(&mut ChannelsMut::new(&mut io), 512);
         }

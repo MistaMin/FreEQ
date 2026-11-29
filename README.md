@@ -17,7 +17,7 @@ A six-band equaliser written in Rust on the [OpenPlugin SDK](https://github.com/
 - **Autogain and Delta.** Autogain keeps the output as loud as the input. Delta plays only what the equaliser changes.
 - **Three phase modes.** Minimum phase (no delay), linear phase (512 samples) and Analog ZL (no delay, closer to the analogue shape in the top octave).
 - **Meters.** Stereo input and output meters with peak hold.
-- **Light on the CPU.** One minimum-phase instance uses about 0.01% of a core idle and 0.12% fully loaded. The linear-phase modes use about 0.17%. See [FREEQ.md](FREEQ.md).
+- **Light on the CPU.** One minimum-phase instance uses about 0.09% of a core with one band and 0.25% with all six. Linear phase uses about 0.19% and Analog ZL about 0.17%. See [FREEQ.md](FREEQ.md).
 
 The [user manual](docs/USER_MANUAL.md) lists every control.
 

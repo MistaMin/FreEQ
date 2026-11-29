@@ -22,10 +22,10 @@ fn flat_plugin() -> EqPlugin {
 fn run(plugin: &mut EqPlugin, blocks: usize, left: f32, right: f32, phase: &mut usize) {
     let mut io = vec![vec![0.0_f32; BLOCK]; 2];
     for _ in 0..blocks {
-        for i in 0..BLOCK {
+        let (first, second) = io.split_at_mut(1);
+        for (i, (l, r)) in first[0].iter_mut().zip(second[0].iter_mut()).enumerate() {
             let s = (std::f32::consts::TAU * 1000.0 * (*phase + i) as f32 / RATE).sin();
-            io[0][i] = s * left;
-            io[1][i] = s * right;
+            (*l, *r) = (s * left, s * right);
         }
         *phase += BLOCK;
         plugin.process(&mut ChannelsMut::new(&mut io), BLOCK);

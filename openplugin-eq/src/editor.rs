@@ -1027,11 +1027,13 @@ fn ring(scene: &mut Scene, place: &Place, cx: f32, cy: f32, radius: f32, color: 
     scene.stroke_ellipse(GlRect::new(dx(place, cx) - r, dy(place, cy) - r, r * 2.0, r * 2.0), color, ds(place, width));
 }
 
+#[allow(clippy::too_many_arguments, reason = "a drawing primitive: every argument is one plain value of the shape")]
 fn rule(scene: &mut Scene, place: &Place, x1: f32, y1: f32, x2: f32, y2: f32, color: Color, width: f32) {
     scene.line(point(place, x1, y1), point(place, x2, y2), color, ds(place, width));
 }
 
 /// `y` is the middle of the line of text. `center` also centers it on `x`.
+#[allow(clippy::too_many_arguments, reason = "a drawing primitive: every argument is one plain value of the shape")]
 fn text(scene: &mut Scene, place: &Place, label: impl Into<String>, x: f32, y: f32, size: f32, color: Color, center: bool) {
     scene.text(point(place, x, y), label, color, ds(place, size), center);
 }
@@ -1493,6 +1495,7 @@ fn draw_meters(scene: &mut Scene, view: &View) {
 
 /// A value box: the name on the left, the value on the right, and a bar along the bottom that
 /// shows where the value sits in its range. `centre` draws the bar from the middle, for gain.
+#[allow(clippy::too_many_arguments, reason = "a drawing primitive: every argument is one plain value of the shape")]
 fn draw_value(scene: &mut Scene, view: &View, param: usize, name: &str, label: String, color: Color, live: bool, centre: bool) {
     let place = &view.place;
     let slot = control_rect(param);
@@ -1614,6 +1617,7 @@ fn shape_height(kind: usize, sign: f32, u: f32) -> f32 {
 }
 
 /// Strokes the symbol for a filter type, centred on (`cx`, `cy`) in a `w`×`h` box.
+#[allow(clippy::too_many_arguments, reason = "a drawing primitive: every argument is one plain value of the shape")]
 fn stroke_shape(scene: &mut Scene, place: &Place, kind: usize, sign: f32, cx: f32, cy: f32, w: f32, h: f32, color: Color, width: f32) {
     const POINTS: usize = 16;
     let points = (0..=POINTS)

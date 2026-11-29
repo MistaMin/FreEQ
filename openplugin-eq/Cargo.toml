@@ -24,3 +24,8 @@ path = "src/bin/window.rs"
 [[bin]]
 name = "openplugin-eq-cpu"
 path = "src/bin/cpu.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

@@ -44,6 +44,12 @@ pub struct Meter {
     hold_left: f32,
 }
 
+impl Default for Meter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Meter {
     pub const fn new() -> Self {
         Self { reading: MeterReading::SILENT, hold_left: 0.0 }
