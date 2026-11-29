@@ -48,7 +48,7 @@ You need Rust and the OpenPlugin SDK checkout (it includes GoodLookin DRI) at th
 
 ```sh
 cargo build --release --manifest-path openplugin-eq/Cargo.toml --bin openplugin-eq   # the standalone window
-cargo test  --release --manifest-path openplugin-eq/Cargo.toml                       # 46 tests
+cargo test  --release --manifest-path openplugin-eq/Cargo.toml                       # 45 tests
 openplugin-eq/target/release/openplugin-eq --smoke                                   # opens the window, draws and exits 0
 ```
 
