@@ -1,16 +1,28 @@
 # FreEQ
 
-[![Release](https://img.shields.io/github/v/release/MistaMin/FreEQ?color=4ad6c4)](https://github.com/MistaMin/FreEQ/releases/latest)
+[![Release](https://img.shields.io/github/v/release/MistaMin/FreEQ?include_prereleases&color=4ad6c4)](https://github.com/MistaMin/FreEQ/releases/tag/v0.2.1)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/macOS-11%2B%20(Apple%20silicon)-lightgrey)
+![Platform](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 
-A six-band equaliser written in Rust on the [OpenPlugin SDK](https://github.com/MistaMin/OpenPluginSDK). The face and the live spectrum are drawn with GoodLookin DRI.
+**A six-band equaliser with minimum-phase, linear-phase and zero-latency analogue-shaped modes**, by OpenGrid.
+
+It is written in Rust on the [OpenPlugin SDK](https://github.com/MistaMin/OpenPluginSDK). The face and the live spectrum are drawn with GoodLookin DRI.
 
 ![FreEQ](docs/images/editor.png)
 
+## Version 0.2.1
+
+- The editor now opens in every plugin format, in a new resizable design.
+- Autogain and Delta listening.
+- Minimum phase is about 2.6 times lighter than in 0.2.0. Linear phase and Analog ZL are about 4.5 times lighter at small buffers.
+- Band changes glide, so automation does not step.
+- macOS binaries are universal, and Windows and Linux builds are new.
+
+0.2.1 is a **pre-release**: it passed its tests, the format validators and the host tests in REAPER, but nobody has listened to it in a session yet. See [the limits](#limits-of-021) and the [release notes](docs/RELEASE_0.2.1.md).
+
 ## Features
 
-- **One editor in every format.** VST3, Audio Unit, AAX, CLAP, LV2 and the standalone app all open the same resizable window.
+- **One editor in every format.** VST3, Audio Unit, AAX, CLAP and LV2 open the same resizable window, and so does the standalone app on Windows and Linux.
 - **Six bands.** Each is a peak, high pass, low pass, low shelf or high shelf, from 20 Hz to 20 kHz, with gain, frequency and Q.
 - **A graph you work on.** Drag a node for frequency and gain, turn the wheel for Q, double-click to flatten. Each band draws its own curve in its colour, and the sum is in white.
 - **Analyser.** The input is a line and the output is a fill, so you see what the equaliser did. LIVE, FREEZE and OFF.
@@ -23,13 +35,15 @@ The [user manual](docs/USER_MANUAL.md) lists every control.
 
 ## Download
 
-Get the installers from the [latest release](https://github.com/MistaMin/FreEQ/releases/latest).
+The files are on the [0.2.1 release page](https://github.com/MistaMin/FreEQ/releases/tag/v0.2.1).
 
 | Platform | File | Formats |
 |---|---|---|
-| macOS 11 or later, Apple silicon and Intel | `.pkg`, signed and notarized | VST3, Audio Unit, AAX, CLAP, LV2, standalone |
-| Windows 10 or later, x64 | `setup.exe`, not code-signed | VST3, CLAP, LV2, standalone |
-| Linux x86_64, glibc 2.35 or later | `.tar.gz` | VST3, CLAP, LV2, standalone |
+| macOS 11 or later, Apple silicon and Intel | [`FreEQ-0.2.1-macos.pkg`](https://github.com/MistaMin/FreEQ/releases/download/v0.2.1/FreEQ-0.2.1-macos.pkg), signed and notarized | VST3, Audio Unit, AAX, CLAP, LV2 |
+| Windows 10 or later, x64 | [`FreEQ-0.2.1-windows-x64-setup.exe`](https://github.com/MistaMin/FreEQ/releases/download/v0.2.1/FreEQ-0.2.1-windows-x64-setup.exe), not code-signed | VST3, CLAP, LV2, standalone |
+| Linux x86_64, glibc 2.35 or later | [`FreEQ-0.2.1-linux-x86_64.tar.gz`](https://github.com/MistaMin/FreEQ/releases/download/v0.2.1/FreEQ-0.2.1-linux-x86_64.tar.gz) | VST3, CLAP, LV2, standalone |
+
+The macOS installer of 0.2.1 has no standalone app. A `FreEQ.app` installed by 0.2.0 stays as it is.
 
 The macOS and Windows installers let you choose the formats. On Linux, unpack the archive over `/`, or copy the folders under `usr/lib` to `~/.vst3`, `~/.clap` and `~/.lv2`.
 
@@ -55,6 +69,7 @@ The plugin bundles come from the SDK's `scripts/build_plugin.sh` ([`docs/BUILD.m
 
 ## Documents
 
+- [docs/RELEASE_0.2.1.md](docs/RELEASE_0.2.1.md): the release notes of this version.
 - [FREEQ.md](FREEQ.md): the filters, the test, the CPU numbers and the playback code.
 - [FreEQ-Report.pdf](FreEQ-Report.pdf): the 0.1.0 measurement report.
 - [docs/USER_MANUAL.md](docs/USER_MANUAL.md): the user manual.

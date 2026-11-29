@@ -6,7 +6,7 @@ Version 0.2.1. FreEQ is a six-band equaliser.
 
 ## The editor
 
-The same editor opens in every plugin format and in the standalone app. Its window can be resized from 784 by 512 to 1568 by 1024 points, and keeps its shape.
+The same editor opens in every plugin format and in the standalone app (Windows and Linux in this version). Its window can be resized from 784 by 512 to 1568 by 1024 points, and keeps its shape.
 
 - **The graph** shows the analyser, a curve for each band in its colour, their sum in white, and a numbered node for each band.
 - **The band cards** under the graph each have five filter type keys and boxes for frequency, gain and Q.
@@ -113,7 +113,7 @@ Stereo input and output meters. The input meter reads before the first band, the
 
 | Platform | File | Formats |
 |---|---|---|
-| macOS 11 or later (Apple silicon and Intel) | `.pkg` | VST3, Audio Unit, AAX, CLAP, LV2, standalone |
+| macOS 11 or later (Apple silicon and Intel) | `.pkg` | VST3, Audio Unit, AAX, CLAP, LV2 |
 | Windows 10 or later, x64 | `setup.exe` (unsigned) | VST3, CLAP, LV2, standalone |
 | Linux x86_64, glibc 2.35 or later | `.tar.gz` | VST3, CLAP, LV2, standalone |
 

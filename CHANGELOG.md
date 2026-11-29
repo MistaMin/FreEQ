@@ -9,7 +9,7 @@
 - The number above the meters holds the highest peak until you click the meters.
 - The analyser has LIVE, FREEZE and OFF keys. A click on the graph no longer changes it.
 - The plugin reports how long its filters ring, so a host does not cut the tail.
-- Minimum phase is about 2.7 times lighter than in 0.2.0 with all six bands in use, and no longer builds an impulse on every parameter change.
+- Minimum phase is about 2.6 times lighter than in 0.2.0 with all six bands in use, and no longer builds an impulse on every parameter change.
 - A change of frequency, gain or Q glides to its new value, so automation does not step.
 - Linear phase and Analog ZL are about 4.5 times lighter at a 64-sample buffer. Their filter is now built on a background thread, and no mode allocates memory on the audio thread.
 - The drawn curve is computed in 64 bits. At 40 Hz it was a thirtieth of a decibel off.
@@ -17,7 +17,7 @@
 - The vendor shown by hosts is OpenGrid.
 - Ported to the current OpenPlugin SDK.
 - Windows x64 and Linux x86_64 builds.
-- macOS binaries are universal (Apple silicon and Intel).
+- macOS binaries are universal (Apple silicon and Intel). The macOS installer no longer includes the standalone app.
 - LV2 now exposes the parameters to the host.
 - User manual added.
 
