@@ -9,7 +9,7 @@ const BLOCK: usize = 480;
 const BLOCK_S: f32 = BLOCK as f32 / RATE;
 
 fn flat_plugin() -> EqPlugin {
-    let mut plugin = EqPlugin::new();
+    let mut plugin = EqPlugin::offline();
     plugin.prepare(RATE, BLOCK, 2);
     for band in 1..=6 {
         plugin.set_param(&format!("b{band}_type"), 0.0);

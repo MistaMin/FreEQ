@@ -23,7 +23,7 @@ const SR: f32 = 48000.0;
 const PEAK: f32 = 0.25;
 
 fn fresh() -> EqPlugin {
-    let mut plugin = EqPlugin::new();
+    let mut plugin = EqPlugin::offline();
     plugin.prepare(SR, 512, 2);
     for band in 1..=6 {
         plugin.set_param(&format!("b{band}_type"), 0.0);

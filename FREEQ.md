@@ -25,7 +25,15 @@ This page is the measurement record: the filters, the test, the numbers after th
 
 - Minimum phase is six state-variable sections with 64-bit state. Both channels go through all six in one loop, as the two lanes of a vector, and each section is written so that the path from input to output is one multiply and one add. Six bands on a stereo frame take 8.0 ns, the same as the SDK's 32-bit four-lane biquad bank split three and three, and half the SDK bank with six sections in a row. A flat equaliser skips the loop.
 - Frequency, gain and Q glide to a new value with a time constant of 12 ms, in steps of 32 samples. A band that has arrived costs nothing extra. A new filter type takes effect at once.
-- **The two FIR modes cost more at small buffers.** The convolver does one 2048-point transform pair per call and channel, whatever the call's length. Per stereo frame that is 33 ns at 512 samples and 256 ns at 64 samples: 0.16 % and 1.2 % of a core. The SDK's partitioned convolver is flat at 49 ns (0.24 %), so it would be lighter below about 340 samples and heavier above. It is not used yet: its impulse has to be built off the audio thread.
+- **The two FIR modes play through one of two SDK convolvers, picked by the host's block size.** The overlap-save `BlockConvolver` does one 2048-point transform pair per call and channel, so it is the lighter one for large blocks. The partitioned `LongConvolver` (a direct head of 64 taps, then partitions of 64) costs the same at any size. FreEQ uses the partitioned one after eight blocks in a row under 320 samples, and goes back when large blocks return. The one that takes over is first given the last 1024 input samples, so the change makes no step: the two renders agree to better than -100 dB.
+
+  | Block, samples | 16 | 32 | 64 | 128 | 256 | 512 | 1024 |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | Linear, ns per stereo frame | 63 | 60 | 57 | 56 | 56 | 38 | 22 |
+  | Analog ZL, ns per stereo frame | 60 | 56 | 54 | 53 | 53 | 35 | 19 |
+
+  At 48 kHz, 57 ns is 0.27 % of a core and 38 ns is 0.18 %. With `BlockConvolver` alone, 64-sample blocks took 263 ns (1.3 %). Measured with `cargo test --release --test fir fir_cost -- --ignored --nocapture`, load average about 17.
+- **The impulse of a FIR mode is built on a background thread** (`src/impulse.rs`), one for every FreEQ in the process. The audio thread writes the values it wants an impulse for with atomic stores, takes the finished impulse from a bounded queue at the start of a block, and gives the old one back through a second queue to be freed there. It does not lock, allocate or free. Until the first impulse of a newly chosen mode is there, the minimum-phase bands play: the same curve without the mode's phase. `prepare` and a render the host calls offline wait for the builder, so they are exact.
 - The figures in the tables further down are still those of 0.1.0.
 
 ## FreEQ 0.2.0

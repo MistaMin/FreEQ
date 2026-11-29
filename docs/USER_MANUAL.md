@@ -103,6 +103,8 @@ Delta plays only what the equaliser adds or removes: the output of the bands min
 | Linear | 512 samples, reported to the host | Same delay at every frequency |
 | Analog ZL | none | Closer to an analogue curve in the top octave |
 
+In Linear and Analog ZL, a change to a band is heard a few milliseconds after you make it. An offline bounce is exact.
+
 ## Meters
 
 Stereo input and output meters. The input meter reads before the first band, the output meter after trim. A bar jumps to a new peak and falls at 20 dB per second. The hold marker waits 1.5 seconds, then falls at the same rate. The number above each pair is the highest peak since you last clicked the meters. It does not fall. Click the meters to clear both numbers and the hold markers.

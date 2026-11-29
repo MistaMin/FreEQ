@@ -4,14 +4,16 @@
 //! in series, both channels in one loop. Linear phase is a symmetric FIR of that magnitude. Analog ZL designs
 //! the same sections at 16× and renders a causal kernel with no latency.
 
-use openplugin::dsp::{BlockConvolver, Delta, FilterType, LoudnessMatch};
+use openplugin::dsp::{Delta, FilterType, LongConvolver, LoudnessMatch};
+
+use crate::impulse::{self, Impulse};
 
 use crate::params::{
     freq_index, gain_index, q_index, type_index, AUTOGAIN_INDEX, BANDS, DELTA_INDEX, PARAM_COUNT, PHASE_INDEX, TRIM_INDEX,
 };
 
 const MAX_CHANNELS: usize = 8;
-const FIR_LEN: usize = 1024;
+pub(crate) const FIR_LEN: usize = 1024;
 /// The engine works through a block in pieces of at most this many samples.
 const CHUNK: usize = 1024;
 pub const SPECTRUM_BINS: usize = 64;
@@ -337,9 +339,28 @@ pub struct EqDsp {
     values: [f32; PARAM_COUNT],
     phase_mode: u8,
     trim_lin: f32,
-    fir: [f32; FIR_LEN],
-    /// Neon overlap-save from the SDK. Replaces the scalar 2048-point complex transform.
-    convolver: BlockConvolver,
+    /// Where the impulses of the FIR modes come from: they are built on another thread.
+    client: impulse::Client,
+    /// The impulse in use. A FIR mode plays it once it is at least as new as `fresh_from`, and
+    /// the minimum-phase bands until then: the same curve, without the mode's phase.
+    impulse: Option<Box<Impulse>>,
+    fresh_from: u64,
+    /// The request `await_impulse` stopped waiting for, so that it does not wait for it twice.
+    gave_up: u64,
+    /// The host renders offline: a block waits for its impulse, so a render is exact.
+    offline: bool,
+    /// The SDK's partitioned convolvers, one per channel. They cost the same at any block size;
+    /// the overlap-save one in the impulse costs one transform pair per call.
+    long: Vec<LongConvolver>,
+    /// Which of the two plays, how many small blocks came in a row, and whether each still
+    /// has to be given the input history before it plays.
+    overlapping: bool,
+    small_blocks: u8,
+    overlap_cold: bool,
+    long_cold: bool,
+    /// The last `FIR_LEN` input samples of each channel, as a ring written at `past_at`.
+    past: Vec<[f32; FIR_LEN]>,
+    past_at: usize,
     spectrum: [f32; SPECTRUM_BINS],
     input_meter: [Meter; 2],
     output_meter: [Meter; 2],
@@ -359,8 +380,6 @@ pub struct EqDsp {
     pairs: Vec<Pair>,
     /// The second channel of a pair that has only one.
     spare: Vec<f32>,
-    /// A FIR mode needs a new impulse. It is built once, at the start of the next block.
-    stale_impulse: bool,
     /// Delta listening: the bands' output minus the input, the input delayed by the latency.
     delta: Delta,
     /// Autogain: the gain that keeps the bands' output as loud as the input.
@@ -384,8 +403,18 @@ impl EqDsp {
             values: defaults(),
             phase_mode: 0,
             trim_lin: 1.0,
-            fir: identity_fir(),
-            convolver: BlockConvolver::new(1),
+            client: impulse::Client::new(),
+            impulse: None,
+            fresh_from: 0,
+            gave_up: 0,
+            offline: false,
+            long: Vec::new(),
+            overlapping: true,
+            small_blocks: 0,
+            overlap_cold: true,
+            long_cold: true,
+            past: Vec::new(),
+            past_at: 0,
             spectrum: [-100.0; SPECTRUM_BINS],
             input_meter: [Meter::new(); 2],
             output_meter: [Meter::new(); 2],
@@ -398,7 +427,6 @@ impl EqDsp {
             glide_share: 1.0,
             pairs: Vec::new(),
             spare: Vec::new(),
-            stale_impulse: false,
             delta: Delta::prepare(1, LINEAR_LATENCY, 48000.0, DELTA_GLIDE_MS),
             loudness: LoudnessMatch::new(48000.0),
             autogain: false,
@@ -408,7 +436,7 @@ impl EqDsp {
             dry: Vec::new(),
             wet: [Vec::new(), Vec::new()],
         };
-        dsp.apply_coeffs();
+        dsp.apply_coeffs(true);
         dsp
     }
 
@@ -419,22 +447,21 @@ impl EqDsp {
         self.pairs = vec![Pair::SILENT; n.div_ceil(2)];
         self.spare = vec![0.0; CHUNK];
         self.glide_share = 1.0 - (-(GLIDE_STEP as f32) / (GLIDE_SECONDS * self.sample_rate)).exp();
-        if self.convolver.channels() != n {
-            self.convolver = BlockConvolver::new(n);
-        }
-        // A fresh convolver has no impulse yet, so the next design has to give it one.
+        self.long = (0..n).filter_map(|_| impulse::partitioned().build().ok()).collect();
+        self.past = vec![[0.0; FIR_LEN]; n];
+        self.past_at = 0;
+        (self.overlapping, self.small_blocks) = (true, 0);
+        // As if the mode had just been chosen: an impulse for this rate and these channels.
         self.phase_mode = 0;
         self.delta = Delta::prepare(n, LINEAR_LATENCY, self.sample_rate, DELTA_GLIDE_MS);
         self.loudness = LoudnessMatch::new(self.sample_rate);
         self.dry = vec![vec![0.0; CHUNK]; n];
         self.wet = [vec![0.0; CHUNK], vec![0.0; CHUNK]];
         self.autogain = false;
-        self.apply_coeffs();
+        self.apply_coeffs(true);
         self.arrive();
-        if self.stale_impulse {
-            // Here, where allocating is allowed, and not in the first block.
-            self.build_impulse();
-        }
+        // Here, on the main thread, and not in the first block.
+        self.await_impulse();
         self.delta.snap();
         self.gain_now = self.trim_lin;
     }
@@ -442,7 +469,7 @@ impl EqDsp {
     pub fn reset(&mut self) {
         self.pairs.fill(Pair::SILENT);
         self.arrive();
-        self.convolver.reset();
+        self.forget();
         self.delta.reset();
         self.delta.snap();
         self.loudness.reset();
@@ -491,7 +518,8 @@ impl EqDsp {
 
     pub fn set_params(&mut self, values: &[f32; PARAM_COUNT]) {
         let old = std::mem::replace(&mut self.values, *values);
-        self.apply_coeffs();
+        // Trim, Autogain and Delta are not in the impulse.
+        self.apply_coeffs(old[..=PHASE_INDEX] != values[..=PHASE_INDEX]);
         if self.phase_mode == 0 {
             // A new filter type takes effect at once. A new frequency, gain or Q is glided to.
             for band in 0..BANDS {
@@ -525,8 +553,12 @@ impl EqDsp {
         let channels = io.len().min(self.channels).min(self.dry.len());
         let frames = io.iter().take(channels).map(|channel| channel.len()).fold(frames, usize::min);
         self.block_peaks = [0.0; 4];
-        if self.stale_impulse {
-            self.build_impulse();
+        if self.phase_mode != 0 {
+            self.take_impulses();
+            if self.offline {
+                self.await_impulse();
+            }
+            self.choose_convolver(frames);
         }
         let mut offset = 0;
         while offset < frames {
@@ -543,6 +575,14 @@ impl EqDsp {
         let lined = delta_busy || self.latency() > 0;
         // Autogain keeps running while it glides back to unity after it is switched off.
         let matching = self.autogain || self.loudness.gain_db() != 0.0;
+        let fir = self.phase_mode != 0;
+        let playing = fir && self.impulse.as_ref().is_some_and(|impulse| impulse.serial >= self.fresh_from);
+        if playing {
+            self.prime(channels);
+        } else {
+            // Neither convolver is fed, so each needs the history when it plays again.
+            (self.overlap_cold, self.long_cold) = (true, true);
+        }
         for (channel, samples) in io.iter_mut().take(channels).enumerate() {
             let samples = &mut samples[offset..offset + count];
             clean(samples);
@@ -554,11 +594,25 @@ impl EqDsp {
             if lined || matching {
                 self.dry[channel][..count].copy_from_slice(samples);
             }
-            if self.phase_mode != 0 {
-                self.convolver.process(channel, samples);
+            if fir {
+                if let Some(past) = self.past.get_mut(channel) {
+                    let first = count.min(FIR_LEN - self.past_at);
+                    past[self.past_at..self.past_at + first].copy_from_slice(&samples[..first]);
+                    past[..count - first].copy_from_slice(&samples[first..]);
+                }
+            }
+            if playing {
+                match (self.impulse.as_mut(), self.long.get_mut(channel)) {
+                    (Some(impulse), _) if self.overlapping => impulse.overlap.process(channel, samples),
+                    (Some(impulse), Some(long)) => long.process_mono(&impulse.spectra, samples),
+                    _ => {}
+                }
             }
         }
-        if self.phase_mode == 0 {
+        if fir {
+            self.past_at = (self.past_at + count) % FIR_LEN;
+        }
+        if !playing {
             self.run_sections(io, channels, offset, count);
         }
         let dry: [&[f32]; MAX_CHANNELS] =
@@ -672,13 +726,83 @@ impl EqDsp {
         self.gliding = false;
     }
 
-    /// The impulse of the FIR mode in use, from the values as they are now.
-    fn build_impulse(&mut self) {
-        self.stale_impulse = false;
-        self.fir = if self.phase_mode == 1 { design_linear(&self.sections) } else { design_analog_zl(&self.values, self.sample_rate) };
-        // shortcut: `set_kernel` makes one allocation, so the first block after a parameter change in
-        // a FIR mode allocates on the audio thread. Remove this note when the SDK's convolver reuses its buffer.
-        self.convolver.set_kernel(&self.fir);
+    /// Tells the engine whether the host renders offline. Offline, a block waits for the impulse
+    /// of its values, so a render does not depend on how fast it runs.
+    pub fn set_offline(&mut self, offline: bool) {
+        self.offline = offline;
+    }
+
+    /// Takes every impulse the builder has finished and gives the old ones back. Does not lock,
+    /// allocate or free.
+    fn take_impulses(&mut self) {
+        while let Some(new) = self.client.take() {
+            if let Some(old) = self.impulse.replace(new) {
+                self.client.retire(old);
+            }
+            // The new impulse's own convolver has heard nothing yet.
+            self.overlap_cold = true;
+        }
+    }
+
+    /// Waits until the impulse of the newest request is here, at most a quarter of a second per
+    /// request. It sleeps: only for `prepare` and for a render the host has called offline.
+    fn await_impulse(&mut self) {
+        const TRIES: usize = 2500;
+        if self.phase_mode == 0 || self.gave_up == self.client.asked() {
+            return;
+        }
+        for _ in 0..TRIES {
+            self.take_impulses();
+            if self.impulse.as_ref().is_some_and(|impulse| impulse.serial == self.client.asked()) {
+                return;
+            }
+            self.client.hurry();
+            // rt-lint: allow(RT-4) reached from the audio path only in an offline render
+            std::thread::sleep(std::time::Duration::from_micros(100));
+        }
+        self.gave_up = self.client.asked();
+    }
+
+    /// Picks the convolver for blocks of `frames`. The overlap-save one is the lighter above
+    /// about 340 samples; the partitioned one below. It changes only after eight blocks in a
+    /// row ask for the other, so a host that sends one odd block does not switch back and forth.
+    fn choose_convolver(&mut self, frames: usize) {
+        const SMALL: usize = 320;
+        const IN_A_ROW: u8 = 8;
+        self.small_blocks = if frames < SMALL { (self.small_blocks + 1).min(IN_A_ROW) } else { self.small_blocks.saturating_sub(1) };
+        let overlapping = if self.overlapping { self.small_blocks < IN_A_ROW } else { self.small_blocks == 0 };
+        if overlapping != self.overlapping {
+            self.overlapping = overlapping;
+            (self.overlap_cold, self.long_cold) = (true, true);
+        }
+    }
+
+    /// Gives the convolver that plays next the last `FIR_LEN` input samples, if it has not been
+    /// playing, so it carries on as if it had. One extra pass over 1024 samples per channel.
+    fn prime(&mut self, channels: usize) {
+        let cold = if self.overlapping { &mut self.overlap_cold } else { &mut self.long_cold };
+        if !std::mem::take(cold) {
+            return;
+        }
+        let Some(impulse) = self.impulse.as_mut() else { return };
+        let Some(scratch) = self.spare.get_mut(..FIR_LEN) else { return };
+        for (channel, past) in self.past.iter().take(channels).enumerate() {
+            let (new, old) = past.split_at(self.past_at);
+            scratch[..old.len()].copy_from_slice(old);
+            scratch[old.len()..].copy_from_slice(new);
+            if self.overlapping {
+                impulse.overlap.process(channel, scratch);
+            } else if let Some(long) = self.long.get_mut(channel) {
+                long.reset();
+                long.process_mono(&impulse.spectra, scratch);
+            }
+        }
+    }
+
+    /// Forgets the input the FIR modes have heard.
+    fn forget(&mut self) {
+        self.past.iter_mut().for_each(|past| past.fill(0.0));
+        (self.overlap_cold, self.long_cold) = (true, true);
     }
 
     fn push_output(&mut self, channel: usize, peak: f32, frames: usize) {
@@ -693,9 +817,12 @@ impl EqDsp {
         self.tail
     }
 
-    fn apply_coeffs(&mut self) {
+    /// Everything derived from the values. `bands_moved`: a band or the phase mode changed, so a
+    /// FIR mode needs a new impulse.
+    fn apply_coeffs(&mut self, bands_moved: bool) {
         let sr = self.sample_rate;
-        let was_fir = self.phase_mode != 0;
+        let old_mode = self.phase_mode;
+        let was_fir = old_mode != 0;
         self.phase_mode = (self.values[PHASE_INDEX].round() as i32).clamp(0, 2) as u8;
         self.trim_lin = 10.0_f32.powf(self.values[TRIM_INDEX] / 20.0);
         let autogain = self.values[AUTOGAIN_INDEX] > 0.5;
@@ -711,21 +838,31 @@ impl EqDsp {
             0 => ring_samples(&self.values, sr),
             _ => FIR_LEN,
         };
+        let mode_changed = old_mode != self.phase_mode;
+        if was_fir && mode_changed {
+            // The sections last ran before the FIR mode did.
+            self.pairs.fill(Pair::SILENT);
+        }
         if self.phase_mode == 0 {
             if was_fir {
-                // The sections last ran before the FIR mode did.
-                self.pairs.fill(Pair::SILENT);
                 self.arrive();
             }
             return;
         }
-        // A FIR mode has no glide: its impulse is built from the values themselves, once per block.
-        self.arrive();
-        if !was_fir {
-            // The convolver's history is from the last time a FIR mode played.
-            self.convolver.reset();
+        if !bands_moved {
+            return;
         }
-        self.stale_impulse = true;
+        // A FIR mode has no glide: its impulse is built from the values themselves.
+        self.arrive();
+        self.client.ask(&self.values, sr, self.channels);
+        if mode_changed {
+            // An impulse of the other mode, or of an earlier visit to this one, must not play.
+            self.fresh_from = self.client.asked();
+        }
+        if !was_fir {
+            // The history is from the last time a FIR mode played.
+            self.forget();
+        }
     }
 }
 
@@ -785,6 +922,20 @@ fn stage_for_band(values: &[f32; PARAM_COUNT], band: usize, rate: f32) -> Stage 
         values[gain_index(band)]
     };
     bilinear_stage(kind, rate, values[freq_index(band)], values[q_index(band)].max(0.2), gain)
+}
+
+/// The impulse of the FIR mode `values` select, at their settled values. Transforms on the stack:
+/// for the builder's thread.
+pub(crate) fn fir_impulse(values: &[f32; PARAM_COUNT], rate: f32) -> [f32; FIR_LEN] {
+    if values[PHASE_INDEX].round() as i32 != 1 {
+        return design_analog_zl(values, rate);
+    }
+    design_linear(&std::array::from_fn(|band| {
+        let kind = filter_kind(values[type_index(band)]);
+        let to = Glide::target(values, band);
+        let gain = if matches!(kind, FilterType::HighPass | FilterType::LowPass) { 0.0 } else { to.gain };
+        Section::design(kind, rate, to.log_freq.exp(), to.log_q.exp(), gain)
+    }))
 }
 
 /// The impulse of the six sections, as far as it fits.
@@ -921,11 +1072,6 @@ fn stage_response(stage: &Stage, freq: f32, rate: f32) -> (f32, f32) {
     (((num_re * den_re + num_im * den_im) / den) as f32, ((num_im * den_re - num_re * den_im) / den) as f32)
 }
 
-fn identity_fir() -> [f32; FIR_LEN] {
-    let mut fir = [0.0; FIR_LEN];
-    fir[FIR_LEN / 2] = 1.0;
-    fir
-}
 
 fn fft(re: &mut [f32], im: &mut [f32], inverse: bool) {
     let n = re.len();
@@ -1099,7 +1245,7 @@ mod tests {
         }));
         let nothing = time(Box::new(|_, _| {}));
         // The FIR modes: the convolver in use against the SDK's partitioned one, 1024 taps, stereo.
-        use openplugin::dsp::{ConvolverConfig, Layout};
+        use openplugin::dsp::{BlockConvolver, ConvolverConfig, Layout};
         let impulse: Vec<f32> = (0..FIR_LEN).map(|n| if n == 512 { 1.0 } else { 0.001 * ((n * 7919) % 97) as f32 / 97.0 }).collect();
         for block in [64usize, 512] {
             let time_fir = |mut run: Stereo<'_>| {

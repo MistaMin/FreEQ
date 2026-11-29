@@ -17,7 +17,7 @@ A six-band equaliser written in Rust on the [OpenPlugin SDK](https://github.com/
 - **Autogain and Delta.** Autogain keeps the output as loud as the input. Delta plays only what the equaliser changes.
 - **Three phase modes.** Minimum phase (no delay), linear phase (512 samples) and Analog ZL (no delay, closer to the analogue shape in the top octave).
 - **Meters.** Stereo input and output meters with peak hold.
-- **Light on the CPU.** One minimum-phase instance uses about 0.02% of a core with one band and 0.04% with all six. Linear phase and Analog ZL use about 0.18% at a 512-sample buffer, and more at smaller buffers. See [FREEQ.md](FREEQ.md).
+- **Light on the CPU.** One minimum-phase instance uses about 0.02% of a core with one band and 0.04% with all six. Linear phase and Analog ZL use about 0.18% at a 512-sample buffer and about 0.27% at 64 samples or fewer. No mode allocates memory on the audio thread. See [FREEQ.md](FREEQ.md).
 
 The [user manual](docs/USER_MANUAL.md) lists every control.
 
@@ -36,8 +36,7 @@ The macOS and Windows installers let you choose the formats. On Linux, unpack th
 ## Limits of 0.2.1
 
 - The **AAX** build passes the AAX Validator but has not been tried in Pro Tools. Its IDs changed, so a Pro Tools session saved with 0.2.0 will not find it.
-- In **linear phase** and **Analog ZL**, the block after a parameter change makes one memory allocation on the audio thread. Minimum phase makes none.
-- **Linear phase** and **Analog ZL** get heavier as the buffer gets smaller: about 0.18% of a core per instance at 512 samples, about 1.2% at 64.
+- In **linear phase** and **Analog ZL**, a band change is heard a few milliseconds after it is made (up to about 30 ms after a pause): the new filter is built on a background thread, and the old one plays until it is ready. A render the host marks as offline waits for it and is exact. A host that renders faster than realtime without saying so applies an automated change in these two modes late.
 - The **Windows** and **Linux** builds pass their tests and format validators on the build machines. They have not been tried in a DAW.
 - The Windows installer is **not code-signed**, so Windows asks before running it.
 - The standalone app plays a built-in test signal out loud (`--silent` runs it without sound). It has no audio input.
@@ -48,7 +47,7 @@ You need Rust and the OpenPlugin SDK checkout (it includes GoodLookin DRI) at th
 
 ```sh
 cargo build --release --manifest-path openplugin-eq/Cargo.toml --bin openplugin-eq   # the standalone window
-cargo test  --release --manifest-path openplugin-eq/Cargo.toml                       # 45 tests
+cargo test  --release --manifest-path openplugin-eq/Cargo.toml                       # 47 tests
 openplugin-eq/target/release/openplugin-eq --smoke                                   # opens the window, draws and exits 0
 ```
 

@@ -5,6 +5,7 @@
 
 pub mod dsp;
 pub mod editor;
+mod impulse;
 pub mod params;
 pub mod plugin;
 

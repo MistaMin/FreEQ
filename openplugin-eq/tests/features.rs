@@ -27,7 +27,7 @@ impl Noise {
 }
 
 fn flat() -> EqPlugin {
-    let mut plugin = EqPlugin::new();
+    let mut plugin = EqPlugin::offline();
     plugin.prepare(SR, 512, 2);
     for band in 1..=6 {
         plugin.set_param(&format!("b{band}_type"), 0.0);
@@ -65,7 +65,7 @@ fn the_new_parameters_come_after_the_old_ones() {
     assert_eq!(PARAMS.len(), 28);
     assert_eq!((PARAMS[24].id, PARAMS[25].id), ("phase", "trim"), "0.2.0's order is kept");
     assert_eq!((PARAMS[AUTOGAIN_INDEX].id, PARAMS[DELTA_INDEX].id), ("autogain", "delta"));
-    let plugin = EqPlugin::new();
+    let plugin = EqPlugin::offline();
     assert_eq!((plugin.param("autogain"), plugin.param("delta")), (Some(0.0), Some(0.0)), "both start off");
 }
 

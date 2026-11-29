@@ -53,7 +53,7 @@ fn sine(total_blocks: usize) -> Vec<f32> {
 }
 
 fn once(case: &str, source: &[f32], mut setup: impl FnMut(&mut EqPlugin)) -> f64 {
-    let mut plugin = EqPlugin::new();
+    let mut plugin = EqPlugin::offline();
     plugin.prepare(SR, BLOCK, 2);
     setup(&mut plugin);
     let mut io = vec![vec![0.0f32; BLOCK]; 2];
@@ -130,7 +130,7 @@ fn song(source: &[f32], dsp_name: &str, dsp_value: f32) {
     for pass in 0..4 {
         let mut plugins = Vec::with_capacity(INSTANCES);
         for _ in 0..INSTANCES {
-            let mut plugin = EqPlugin::new();
+            let mut plugin = EqPlugin::offline();
             plugin.prepare(SR, BLOCK, 2);
             full(&mut plugin);
             plugin.set_param("phase", dsp_value);

@@ -13,7 +13,7 @@ fn finite(buffers: &[Vec<f32>]) -> bool {
 
 #[test]
 fn process_before_prepare_is_defined() {
-    let mut plugin = EqPlugin::new();
+    let mut plugin = EqPlugin::offline();
     let mut buffers = vec![vec![0.5; 64]; 2];
     run(&mut plugin, &mut buffers, 64);
     assert!(finite(&buffers));
@@ -22,7 +22,7 @@ fn process_before_prepare_is_defined() {
 #[test]
 fn a_rate_change_without_a_reset_keeps_working() {
     for mode in 0..3 {
-        let mut plugin = EqPlugin::new();
+        let mut plugin = EqPlugin::offline();
         plugin.set_param("phase", mode as f32);
         plugin.prepare(44100.0, 512, 2);
         run(&mut plugin, &mut vec![vec![0.25; 512]; 2], 512);
@@ -39,7 +39,7 @@ fn a_rate_change_without_a_reset_keeps_working() {
 #[test]
 fn every_frame_count_up_to_the_buffer_length_works() {
     for mode in 0..3 {
-        let mut plugin = EqPlugin::new();
+        let mut plugin = EqPlugin::offline();
         plugin.prepare(48000.0, 4096, 2);
         plugin.set_param("phase", mode as f32);
         plugin.set_param("autogain", 1.0);
@@ -56,7 +56,7 @@ fn every_frame_count_up_to_the_buffer_length_works() {
 #[test]
 fn the_output_does_not_depend_on_the_block_size() {
     let render = |block: usize, mode: f32| {
-        let mut plugin = EqPlugin::new();
+        let mut plugin = EqPlugin::offline();
         plugin.prepare(48000.0, 4096, 2);
         plugin.set_param("phase", mode);
         let input: Vec<f32> = (0..16384).map(|i| (i as f32 * 0.07).sin() * 0.3 + (i as f32 * 0.9).sin() * 0.1).collect();
@@ -80,7 +80,7 @@ fn the_output_does_not_depend_on_the_block_size() {
 
 #[test]
 fn more_channels_than_prepared_are_left_alone() {
-    let mut plugin = EqPlugin::new();
+    let mut plugin = EqPlugin::offline();
     plugin.prepare(48000.0, 512, 2);
     let mut buffers = vec![vec![0.5; 512]; 4];
     run(&mut plugin, &mut buffers, 512);

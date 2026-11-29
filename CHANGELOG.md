@@ -11,6 +11,7 @@
 - The plugin reports how long its filters ring, so a host does not cut the tail.
 - Minimum phase is about 2.7 times lighter than in 0.2.0 with all six bands in use, and no longer builds an impulse on every parameter change.
 - A change of frequency, gain or Q glides to its new value, so automation does not step.
+- Linear phase and Analog ZL are about 4.5 times lighter at a 64-sample buffer. Their filter is now built on a background thread, and no mode allocates memory on the audio thread.
 - The drawn curve is computed in 64 bits. At 40 Hz it was a thirtieth of a decibel off.
 - The AAX build has fixed IDs and a page table. A Pro Tools session saved with 0.2.0 will not find it.
 - The vendor shown by hosts is OpenGrid.

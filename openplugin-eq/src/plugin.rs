@@ -106,6 +106,14 @@ impl EqPlugin {
         plugin
     }
 
+    /// A plugin that renders offline from the start: what it plays does not depend on how fast
+    /// it is run. For tests and measurements.
+    pub fn offline() -> Self {
+        let mut plugin = Self::new();
+        plugin.dsp.set_offline(true);
+        plugin
+    }
+
     pub fn values(&self) -> &[f32; PARAM_COUNT] {
         &self.values
     }
@@ -185,6 +193,10 @@ impl Plugin for EqPlugin {
 
     fn reset(&mut self) {
         self.dsp.reset();
+    }
+
+    fn set_offline(&mut self, offline: bool) {
+        self.dsp.set_offline(offline);
     }
 
     fn latency(&self) -> usize {

@@ -24,7 +24,7 @@ impl Rig {
     }
 
     pub fn at(sample_rate: f32) -> Self {
-        let mut plugin = EqPlugin::new();
+        let mut plugin = EqPlugin::offline();
         plugin.prepare(sample_rate, 512, 2);
         let shared = plugin.shared();
         let plugin = Rc::new(RefCell::new(plugin));
