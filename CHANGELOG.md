@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Built on the current OpenPlugin SDK. The sound, parameters, IDs and saved projects are unchanged.
+
+- Linux VST3: the host no longer crashes when it closes the editor while its parameter menu is open, and Escape no longer opens a second menu.
+
 ## 0.2.1
 
 - **The editor now opens in every plugin format.** 0.2.0 showed it in the standalone app only.
