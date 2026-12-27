@@ -55,6 +55,8 @@ const PLOT_GROUND: u32 = 0x0C0E14;
 const INK: u32 = 0xE9ECF3;
 const MUTED: u32 = 0x8891A7;
 const FAINT: u32 = 0x565E73;
+// The header tag: FAINT's hue, lifted to 3 to 1 on the header ground.
+const TAG: u32 = 0x5E667B;
 const ACCENT: u32 = 0x5EEAD4;
 const ACCENT_DEEP: u32 = 0x38BDF8;
 const CURVE: u32 = 0xF5F8FC;
@@ -1206,7 +1208,7 @@ fn paint_static(scene: &mut Scene, place: &Place, size: (u32, u32)) {
     text(scene, place, "FreEQ", title_x, 30.0, 22.0, rgb(INK), false);
     let tag_x = title_x + type_metrics::width("FreEQ", 22.0) + 12.0;
     let tag = concat!("SIX-BAND EQUALISER  \u{b7}  ", env!("CARGO_PKG_VERSION"));
-    text(scene, place, tag, tag_x, 31.0, 10.5, rgb(FAINT), false);
+    text(scene, place, tag, tag_x, 31.0, 10.5, rgb(TAG), false);
     text_right(scene, place, "ANALYSER", ANALYSER_KEYS.x - 10.0, ANALYSER_KEYS.cy(), 10.0, rgb(MUTED));
     round(scene, place, ANALYSER_KEYS, 9.0, rgb(WELL), rgb(WELL));
     outline(scene, place, ANALYSER_KEYS, 9.0, rgb(WELL_EDGE), 1.0);
