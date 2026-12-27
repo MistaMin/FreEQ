@@ -54,7 +54,8 @@ const WELL_HOVER: u32 = 0x4A5368;
 const PLOT_GROUND: u32 = 0x0C0E14;
 const INK: u32 = 0xE9ECF3;
 const MUTED: u32 = 0x8891A7;
-const FAINT: u32 = 0x565E73;
+// Labels on the panel ground: the nearest value on this hue that is 3 to 1 on PANEL (#1B1F2A).
+const FAINT: u32 = 0x61697E;
 // The header tag: FAINT's hue, lifted to 3 to 1 on the header ground.
 const TAG: u32 = 0x5E667B;
 const ACCENT: u32 = 0x5EEAD4;
